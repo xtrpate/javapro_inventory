@@ -1,0 +1,99 @@
+JAVAPRO INVENTORY
+Dynamic dashboard implementation report
+
+SUMMARY
+
+The frontend prototype now has eight clickable inventory KPIs, compact transaction shortcuts, a grouped movement chart, product and remnant category charts, a stock-health chart, actionable stock alerts, an active-location summary, a unified inventory activity table and a dedicated recent returns table. The existing navy, orange, typography and sidebar styles carry through the dashboard.
+
+HOW THE DASHBOARD UPDATES
+
+The prototype service applies validated operations to the shared inventory state and persists it under the existing LocalStorage key. The dashboard subscribes to that state and derives its data from product, category, location, movement, return and remnant records. A failed or cancelled transaction leaves the ledger and its dashboard totals intact. Reloading restores the records and recalculates the results.
+
+The previous headline figures already used the demo inventory dynamically. This change replaces the earlier all-time two-bar activity display and disconnected recent tables with period-based movement buckets and consolidated transactions. All new calculations share the existing state. Chart colours and labels are configured presentation values.
+
+NAN ROOT CAUSE AND CORRECTION
+
+The old Metrics renderer passed already formatted unit strings, including "0 m²" and "0 m", to Intl.NumberFormat. Those strings produced NaN even with an empty remnant list. Missing or malformed legacy measurement fields could also poison an aggregate because the previous geometry conversion assumed validated records.
+
+KPI presentation now preserves formatted measurement strings. The measured remnant selector validates positive dimensions, accepts usable legacy numeric strings, checks irregular area against the bounding dimensions, and excludes unusable records from measured totals. The dashboard reports the affected statistic, record count and record IDs alongside the valid subtotal. The empty subtotals are 0 m² and 0 m.
+
+KPI DEFINITIONS
+
+- Registered products include active and inactive Product Master records.
+- Available full-sized pieces add valid whole-piece ledger balances for active products at active locations.
+- Low-stock products have positive full-size availability at or below reorder across active locations.
+- Out-of-stock products are active with zero available full-sized pieces.
+- Available remnants count individual Available records linked to active products and locations.
+- Reusable sheet and plate area is length × width ÷ 1,000,000 for rectangles. Irregular pieces use their validated usable area ÷ 1,000,000.
+- Reusable linear length is the total length in mm of available bars, pipes, tubes and angle pieces ÷ 1,000.
+- Material returns logged counts all recorded return headers, including disposition-only returns.
+
+CHARTS, ALERTS AND ACTIVITY
+
+The trend chart shows Stock In and full-sized Stock Out with a shared zero-based scale. The legend shows period totals and each period has a hover or focus readout for its amounts and receipt subtypes. Dates with no postings have zero-height bars. The date range defaults to the last seven days and supports Today, Last 30 days, This month, All time and a custom range. Daily, weekly and monthly buckets adapt to the chosen span. Long spans group calendar months to keep the chart usable.
+
+Horizontal category and health charts show counts and percentages. Stock health, Stock Alerts and KPI links apply the appropriate product or remnant filters. Out-of-stock products precede low-stock products and alert links preselect the product for receiving. The current category of the original product determines remnant category distribution.
+
+Recent Inventory Activity shows up to eight transactions, with one row per transaction header or standalone scrap disposition. It displays effective date, reference, type, product, remnant, quantity or measurement, location and posted status. Recent Material Returns shows up to five transactions and surfaces source Stock Out, disposition, usable returned measurement and created remnant codes. The remnant activity section uses recorded piece events and separately counted disposition transactions.
+
+FILE CHANGES
+
+New files
+- frontend/src/prototype/dashboard.jsx
+- frontend/src/prototype/dashboard.css
+- frontend/src/prototype/dashboardData.js
+- frontend/test/dashboard-data.test.js
+- docs/dashboard.md
+- docs/dashboard-implementation-report.txt
+
+Modified files
+- frontend/src/prototype/Prototype.jsx
+- frontend/src/prototype/summary.jsx
+- frontend/src/prototype/components.jsx
+- frontend/src/prototype/materialGeometry.js
+- frontend/src/prototype/service.js
+- frontend/src/prototype/catalogue.jsx
+- frontend/src/prototype/remnantViews.jsx
+- frontend/test/prototype.spec.js
+
+No package dependencies were added. The charts use the existing React and CSS stack, and icons come from the installed Tabler library.
+
+FUNCTIONAL COVERAGE
+
+Playwright prototype suite — 8 passed and 10 skipped by design. Desktop runs the longer editing workflows. Tablet and mobile run the responsive navigation and accessibility smoke coverage.
+Node service suite — 10 passed, including 4 dashboard selector cases and 6 inventory service regressions.
+ESLint — passed.
+Prototype production build and integrated frontend production build — passed.
+
+01 PASS — New product updates total, category chart and out-of-stock health class.
+02 PASS — A ten-piece Stock In updates total stock, stock health, location, trend and recent activity.
+03 PASS — A full-sized Stock Out reduces stock and contributes to the outgoing chart.
+04 PASS — A 1220 × 1220 mm return adds 1.4884 m², one remnant and one return without restoring full-sized stock.
+05 PASS — A 750 mm round bar remnant adds 0.75 m without changing sheet area.
+06 PASS — Remnant release removes its area and availability while preserving full-sized stock.
+07 PASS — Child creation adds 0.24 m², preserves parent traceability and counts only the available child.
+08 PASS — A reorder level of five correctly transitions between healthy, low and zero.
+09 PASS — Invalid legacy dimensions are excluded and valid subtotals and warnings remain visible. Service cases include undefined, null, blank, invalid strings, NaN, Infinity and negative dimensions.
+10 PASS — Period filters change trend and activity results while current inventory remains constant. Empty custom ranges display clear messages.
+11 PASS — Rejected Stock Out leaves both calculated stock and activity unchanged.
+12 PASS — Reload restores transactions and recalculates figures and recent activity.
+13 PASS — Quick actions, stock alert receiving, stock health filters, remnant filter and history links route to existing workflows.
+14 PASS — Desktop, tablet and mobile navigation and accessibility smoke checks. The KPI layout adapts from four columns to two and then one at the tested widths. Long charts and tables scroll within their cards.
+15 PASS — Existing catalogue, locations, movements, remnant lifecycle, reports, simulated import, automatic references and persistence coverage.
+
+MANUAL WALKTHROUGH
+
+1. Open http://localhost:5173/ in a separate browser profile for fictional inventory.
+2. Add a tracked stainless sheet and receive ten pieces from the dashboard’s Receive Stock action.
+3. Issue one full sheet and return a reusable 1220 × 1220 mm half-sheet. Verify that available full stock remains at nine and sheet area becomes 1.4884 m².
+4. Release that remnant. Return a 600 × 400 mm child and check the 0.24 m² availability and the linked original issue in Recent Material Returns.
+5. Switch from Today to a different effective-date range. Confirm that period activity changes and current KPIs stay constant.
+6. Reload and check the retained balances and activity. Verify the Stock Alerts navigation and the remnant status filter.
+
+ASSUMPTIONS AND LIMITATIONS
+
+- Activity groups use effective dates. Same-day ordering uses reference and record ID because older prototype records lack a posting timestamp.
+- Current product and location activity governs availability. The Dashboard uses the current original product category for grouping available remnants.
+- Browser storage is local to a browser profile and site origin. Shared live updates, authoritative inventory, and role-based controls belong to future server integration.
+- Excel workbook processing, Excel/PDF exports and remnant photos remain existing prototype placeholders. Physical storage capacity and financial estimates were outside this task.
+- Future integration requires server-side validation and aggregation, transactional posting, authenticated permissions, audit timestamps, and a reliable strategy for refreshing data across users. The integrated backend runtime was outside the test scope.

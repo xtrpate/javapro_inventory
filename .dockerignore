@@ -1,0 +1,9 @@
+.git
+.test-runtime
+.npm-cache
+.env
+mysql-public-key.pem
+node_modules
+**/node_modules
+**/dist
+test-results

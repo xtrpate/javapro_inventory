@@ -1,0 +1,36 @@
+{
+  "name": "javapro-inventory",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "npm run dev:frontend",
+    "dev:frontend": "npm run dev -w frontend",
+    "dev:backend": "npm run dev -w backend",
+    "dev:full": "node scripts/dev.js",
+    "api": "npm run dev -w backend",
+    "build": "npm run build -w frontend",
+    "build:prototype": "npm run build -w frontend -- --mode prototype --outDir dist-prototype",
+    "start": "npm run start -w backend",
+    "db:migrate": "npm run migrate -w backend",
+    "db:admin": "npm run admin -w backend",
+    "db:check": "npm run check -w backend",
+    "test": "npm run test -w backend",
+    "test:e2e": "playwright test",
+    "test:prototype": "playwright test --config playwright.prototype.config.js",
+    "lint": "eslint frontend/src frontend/test frontend/vite.config.js --max-warnings 0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "1.65.2",
+    "axe-core": "4.14.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
+  }
+}

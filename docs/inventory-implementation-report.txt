@@ -1,0 +1,138 @@
+JAVAPRO INVENTORY
+Frontend prototype implementation report
+
+SUMMARY
+
+Opening Stock was removed from the prototype navigation and its first-count workflow moved into Stock In. Main Inventory replaced the Stock Levels page and combines full-sized balances by product and location with individually tracked available remnants. Material Returns and Remnant Inventory retain the complete issued-piece lifecycle. Users review and confirm postings with automatically generated references. Dashboard, Product Search, Movements and Reports read the shared prototype records.
+
+NAVIGATION AND CHANGES
+
+Overview — Dashboard
+Catalogue — Product Master, Categories, Locations
+Inventory — Main Inventory, Stock In, Stock Out, Material Returns, Remnant Inventory, Product Search, Movements
+Operations — Excel Import, Reports
+Administration — Users, Settings
+
+The former /opening-stock route opens Stock In with Initial Inventory selected. /stock redirects to /inventory and keeps its search parameters. The prototype's Remnant Inventory sidebar entry uses a package with a return arrow. Main Inventory offers All Inventory, Full-sized Materials, and Reusable Remnants views. Row actions open details, history, the original product where applicable, and a preselected Stock Out.
+
+Stock In supports Initial Inventory, New Delivery (the default), and Other Receipt with required remarks. Initial Inventory requires the product and location to have no existing ledger entries, including entries with a zero ending balance. Historical Opening Stock entries and their original references remain visible in Movements and the Stock Movement report.
+
+INVENTORY, RETURNS AND TRACEABILITY
+
+The existing product and location ledger records full-sized pieces. The remnant records represent one piece each and carry inherited product specifications, actual geometry, grade, condition, location, lifecycle state, source issue and line, return transaction, root issued piece, and any parent link. Both inventory screens project the same stored remnant record. Available totals require an active product and location. Reorder indicators use only full-sized pieces. Available sheet or plate area and linear remnant length are reported in separate units.
+
+Stock Out deducts whole pieces at the selected location or releases individually selected remnants. Material Returns uses the source issue, line, and piece number to enforce a remaining allowance. An unused full piece restores its balance. An unchanged remnant restores its own availability. A reusable return creates individual IDs for up to 24 remnants, and child creation closes the parent for reuse. Scrap, consumption, and cutting loss account for material without increasing usable stock. Remnants can be moved or updated through a metadata event and disposed of through a confirmed scrap event. Historical events retain the recorded location, references and specifications.
+
+The ledger validates grade, cross-section, shape, dimensions, dates, active locations, per-piece allowances, and total area or length before changing stock. For a sheet or plate, usable and disposed areas plus the remaining allowance equal the issued area. For a linear product, the same reconciliation uses length. Multi-piece layouts, irregular shapes and subsequent planar returns require physical verification. Product Search preserves reuse-first recommendations and shows a manual inspection indicator when an irregular shape has no verified fit.
+
+REFERENCE NUMBERING AND DATA COMPATIBILITY
+
+IN-000001 — All Stock In types
+OUT-000001 — Full-sized and remnant Stock Out
+RET-000001 — All Material Return outcomes
+REM-000001 — An individually tracked remnant
+SCR-000001 — Standalone remnant scrap
+META-000001 — Remnant metadata change
+IMP-000001 — Simulated workbook import
+
+The reference fields are read-only and copyable. Relevant forms accept a separate optional external reference. Review shows the proposed transaction number, and the success notice supplies the assigned number. A cancelled form or rejected transaction leaves every counter intact. A duplicate local submission is rejected by request ID. Posting refreshes the saved snapshot and records the transaction, stock effects and sequences together.
+
+The browser stores records and referenceCounters under javapro.inventory.prototype.v1. Each counter reconciles against stored records and its persisted value, with older numeric padding treated equivalently. For example, IN-001 and IN-000005 yield IN-000006. An old remnantSequence also contributes to the REM starting point. Existing records, historical references and remnant codes retain their identities. An incompatible saved record set is preserved as stored and the browser displays a warning while fixtures run temporarily. The confirmed Settings reset restores the fictional dataset and its starting counters.
+
+FILES
+
+Updated or integrated
+
+- README.md
+- docs/remnant-inventory.md
+- frontend/src/Workspace.jsx
+- frontend/src/prototype/Prototype.jsx
+- frontend/src/prototype/catalogue.jsx
+- frontend/src/prototype/components.jsx
+- frontend/src/prototype/materialReturns.jsx
+- frontend/src/prototype/movements.jsx
+- frontend/src/prototype/operations.jsx
+- frontend/src/prototype/service.js
+- frontend/src/prototype/summary.jsx
+- frontend/test/prototype.spec.js
+
+New implementation and support files
+
+- frontend/src/prototype/materialGeometry.js
+- frontend/src/prototype/materialLedger.js
+- frontend/src/prototype/remnantViews.jsx
+- frontend/src/prototype/referenceNumbers.js
+- frontend/test/material-service.test.js
+- docs/inventory-management.md
+- docs/reference-numbering.md
+- docs/inventory-implementation-report.txt
+
+The standalone Opening Stock screen was removed from the prototype routing. No standalone file deletion was needed.
+
+AUTOMATED SCENARIO COVERAGE
+
+Playwright prototype suite — 7 passed, 8 skipped by design. Tablet and mobile run the responsive and accessibility smoke tests. The longer posting and editing workflows run on desktop.
+Node prototype service suite — 6 passed.
+ESLint — passed.
+Prototype production build — passed.
+Integrated frontend production build — passed. The integrated runtime was outside this prototype test scope.
+
+Inventory consolidation brief
+
+01 PASS — Opening Stock removed from prototype navigation and quick actions. Legacy routes, Opening Stock references and balances verified.
+02 PASS — Initial Inventory through Stock In recorded ten stainless sheets.
+03 PASS — New Delivery added five sheets to reach fifteen.
+04 PASS — Full-sized release generated OUT-000001 and reduced the balance to fourteen.
+05 PASS — Half-sheet return generated RET-000001 and REM-000001. The same remnant appeared in both inventory views.
+06 PASS — Main Inventory preselected that remnant for release. OUT advanced and full-sized stock stayed separate.
+07 PASS — The 600 × 400 × 3 mm child was available with a new ID and its parent remained historical.
+08 PASS — The Stock In form and post-review values advanced from IN-000001 to IN-000002 and IN-000003.
+09 PASS — IN, OUT, RET and REM sequences advanced independently. Both Stock Out modes shared OUT.
+10 PASS — Closing the receipt review preserved the proposed reference.
+11 PASS — Invalid or fractional quantity, missing Other Receipt reason, and duplicate initialization left the committed state intact.
+12 PASS — Three validated offcuts shared one RET and had consecutive REM IDs.
+13 PASS — Browser reload retained available remnants and the next OUT. Reloading the service also preserved RET, REM and historical entries.
+14 PASS — Legacy references, differing padding and persisted counters reconciled with historical entries intact.
+15 PASS — All, full-sized and reusable tabs, search, location, grade, form, thickness and minimum length filters, and released-remnant exclusion.
+16 PASS — Desktop workflow regressions and responsive desktop, tablet and mobile navigation/accessibility smoke checks.
+
+Material Returns and Remnant Inventory brief
+
+01 PASS — Tracked sheet registration and whole-piece receipt.
+02 PASS — A release from ten sheets left nine. The delivery-inclusive scenario separately verified fifteen to fourteen.
+03 PASS — A half-sheet return produced its own ID and preserved the full-sheet balance.
+04 PASS — Search recommended an available offcut for a 600 × 400 × 3 mm cut.
+05 PASS — Remnant release changed status and preserved full-sized stock.
+06 PASS — Re-cut produced a child with its original parent and root traceability.
+07 PASS — A full unused return restored one full-size piece.
+08 PASS — An unchanged return reused the issued remnant ID.
+09 PASS — One return created three separately identified reusable remnants.
+10 PASS — Oversized offcut rejected.
+11 PASS — Combined area and linear length above allowance rejected.
+12 PASS — Replayed submission and return of a fully reconciled issued piece rejected.
+13 PASS — Excessive full-size issue and release of an unavailable remnant rejected.
+14 PASS — Standalone scrap removed a remnant from availability. Scrap against a release reconciled its remaining allowance.
+15 PASS — Invalid zero, negative, oversize and inherited cross-section inputs rejected in browser or service tests.
+16 PASS — An irregular offcut with no verified usable rectangle displayed the manual inspection indicator.
+17 PASS — Remnants and reference counters persisted.
+18 PASS — Dashboard rendered separated totals. Returns, remnant availability, usage, scrap and traceability reports rendered with linked records.
+19 PASS — Product, category, location, movement, reports, mock import, and user workflow regressions.
+
+MANUAL WALKTHROUGH
+
+1. Open http://localhost:5173/ in a separate browser profile for fictional data.
+2. Add a tracked 304 sheet in Product Master with dimensions 2440 × 1220 × 3 mm and a reorder level of 10.
+3. Receive ten pieces using Stock In → Initial Inventory. Review and confirm. Add five via a New Delivery and check the new IN reference.
+4. Find the SKU in Main Inventory. Use Release material on its full-sized row and issue one sheet.
+5. In Material Returns, select that Stock Out, line and piece. Enter a reusable 1220 × 1220 mm half-sheet with a valid location. Review and confirm.
+6. Find the REM number on both inventory pages. Check the full-sized row still shows fourteen, use Product Search to test the fit, then release the REM row from Main Inventory.
+7. Return a 600 × 400 mm child from that remnant Stock Out. In Remnant Inventory, review the parent and child history. Confirm only the child appears as available in Main Inventory.
+8. Refresh, compare Movements and Reports, and open a transaction form to verify that the next reference is retained.
+
+ASSUMPTIONS, PLACEHOLDERS AND FUTURE WORK
+
+Initial Inventory is a first-posting rule for each product and location. Other Receipt uses operator-supplied reasons, so staff must correctly route previously issued pieces to Material Returns. Used or unusable portions can remain unreconciled until the operator records the outcome. Physical layout verification is an operator attestation. The app checks dimensions and conservation without a nesting solver.
+
+Browser storage is client-controlled. A sequential submission from another tab is picked up before a write, while simultaneous writes can still race. Excel Import uses sample rows and records a simulation, and the Excel/PDF buttons and remnant photo upload remain placeholders. The prototype uses the mock operator profile, and reports offer browser print preview.
+
+No backend or database verification was included in this prototype phase. Future production work requires authenticated authorization, server validation, transactional sequence and inventory changes, uniqueness constraints, idempotency, source allowance and concurrent release protection, and audit logging. Production policy still needs confirmation for scrap permissions, correction approval and acceptable measuring tolerance or cutting loss.

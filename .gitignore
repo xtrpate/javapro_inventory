@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-prototype/
+/debug.log
+.env
+mysql-public-key.pem
+.npm-cache/
+.test-runtime/
+coverage/
+test-results/

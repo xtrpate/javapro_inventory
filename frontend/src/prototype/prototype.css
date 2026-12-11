@@ -1,0 +1,68 @@
+.demo-mode {
+  border: 1px solid #edcfaa;
+  border-radius: var(--control);
+  color: #783514;
+  background: #fff3e4;
+  padding: 8px 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.demo-mode:hover { background: #ffe9cd; }
+.demo-quick-actions, .demo-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-row-actions { min-width: 115px; }
+.demo-chart { display: grid; gap: 12px; }
+.demo-chart > div { display: grid; grid-template-columns: minmax(94px, 1fr) minmax(44px, 1.2fr) auto; gap: 12px; align-items: center; }
+.demo-chart meter { width: 100%; height: 18px; }
+.demo-chart strong { text-align: right; }
+.demo-modal { width: min(690px, calc(100% - 30px)); }
+.demo-modal-wide { width: min(940px, calc(100% - 30px)); }
+.demo-modal .specs, .demo-modal-wide .specs { margin-bottom: 16px; }
+.demo-modal .section-heading, .demo-modal-wide .section-heading { align-items: center; }
+.demo-modal .section-heading button, .demo-modal-wide .section-heading button { width: 44px; padding: 0; }
+.demo-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.demo-check-label { display: flex; align-items: center; gap: 10px; font-weight: 500; cursor: pointer; }
+.remnant-check { width: 20px; min-height: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--action); }
+.remnant-row-card, .remnant-summary-box {
+  border: 1px solid var(--line); border-radius: var(--control); padding: 14px; background: #f8f9fc; min-width: 0;
+}
+.remnant-row-card legend { padding-inline: 6px; font-weight: 700; color: var(--navy); }
+.remnant-summary-box h3 { margin-bottom: 8px; font-size: .98rem; }
+.material-preview { margin: 8px 0 0; display: grid; gap: 6px; justify-items: start; }
+.material-preview figcaption { font-size: .82rem; color: var(--muted); }
+.dimension-preview {
+  width: min(220px, 100%); max-height: 110px; border: 2px solid var(--navy);
+  background: linear-gradient(135deg, #eef3fa, #dce6f5); border-radius: 4px;
+}
+.dimension-preview.irregular {
+  border-style: dashed; border-color: var(--orange);
+  background: repeating-linear-gradient(-45deg, #fff5ec, #fff5ec 8px, #ffe6d3 8px, #ffe6d3 16px);
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 58% 62%, 58% 100%, 0 100%);
+}
+.demo-filters summary { color: var(--navy); margin-bottom: 8px; }
+.demo-filters[open] .form-grid { margin-bottom: 12px; }
+.badge.available, .badge.recommended-reuse, .badge.return-—-unused-material, .badge.return-—-reusable-remnant { background: #e2f4e9; color: #155536; }
+.badge.released, .badge.reusable-remnant, .badge.full-sized-material { background: #e6eefc; color: #1a3b70; }
+.badge.manual-inspection-required, .badge.replaced-by-child-remnants { background: #fff0ce; color: #724400; }
+.badge.scrapped, .badge.return-—-scrap, .badge.remnant-scrapped { background: #fbe7e4; color: #982e23; }
+.badge.consumed, .badge.material-consumed { background: #ecf0f6; color: #344664; }
+.demo-drop { border: 2px dashed #a4b2c9; border-radius: var(--radius); padding: 26px 12px; text-align: center; overflow-wrap: anywhere; background: #f6f8fc; }
+.demo-drop.drag { border-color: var(--action); background: #fff1e8; }
+.demo-drop p { color: var(--muted); }
+.demo-toast {
+  position: fixed; z-index: 8; right: 18px; bottom: 18px; max-width: min(470px,calc(100vw - 36px));
+  display: flex; align-items: center; gap: 6px; background: white; border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 7px; box-shadow: 0 6px 24px rgb(12 27 56 / 18%);
+}
+.demo-toast .notice { margin: 0; }
+.demo-toast button { flex: none; }
+@media print {
+  body:has(.demo-print) { background: white; }
+  body:has(.demo-print) * { visibility: hidden; }
+  body:has(.demo-print) dialog { position: absolute; inset: 0; width: 100%; max-width: none; max-height: none; overflow: visible; margin: 0; border: 0; }
+  body:has(.demo-print) dialog::backdrop { background: transparent; }
+  body:has(.demo-print) .demo-print, body:has(.demo-print) .demo-print * { visibility: visible; }
+  body:has(.demo-print) .demo-print { position: absolute; inset: 0; }
+  body:has(.demo-print) .table-wrap { overflow: visible; }
+}
+.movement-details-button { white-space: nowrap; }
+

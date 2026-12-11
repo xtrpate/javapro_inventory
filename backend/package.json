@@ -1,0 +1,21 @@
+{
+  "name": "backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "check": "node src/setup.js check",
+    "migrate": "node src/setup.js migrate",
+    "admin": "node src/setup.js admin",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.0.0",
+    "helmet": "^8.1.0",
+    "mysql2": "^3.26.4",
+    "node-xlsx": "0.25.0",
+    "yauzl": "3.4.0"
+  }
+}
