@@ -91,7 +91,11 @@ export async function verifyInventorySchema(connection) {
 }
 
 function normalizedDDL(text) {
-  return text.trim().replaceAll('\r\n', '\n').replace(/;$/, '').replace(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+(?= )/m, '$1');
+  return text.trim().replaceAll('\r\n', '\n').replace(/;$/, '')
+    .replace(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+(?= )/m, '$1')
+    // MySQL 8.4 emits the inherited table charset explicitly beside a column
+    // collation; earlier server releases omit the redundant charset token.
+    .replaceAll(' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci', ' COLLATE utf8mb4_unicode_ci');
 }
 
 export async function verifyConsolidatedSchema(connection) {

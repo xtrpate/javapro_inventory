@@ -30,8 +30,16 @@ function createPool() {
   }
   if (user.toLowerCase() === 'root') throw configError('Set DB_USER to a dedicated application account.');
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw configError('DB_PORT must be a valid TCP port.');
+  const configuredKey = process.env.DB_SERVER_PUBLIC_KEY;
+  const configuredKeyFile = process.env.DB_SERVER_PUBLIC_KEY_FILE;
+  if (configuredKey && configuredKeyFile) {
+    throw configError('Set only one of DB_SERVER_PUBLIC_KEY or DB_SERVER_PUBLIC_KEY_FILE.');
+  }
+  const keySetting = configuredKeyFile ? 'DB_SERVER_PUBLIC_KEY_FILE' : 'DB_SERVER_PUBLIC_KEY';
   const ca = readSetting('DB_TLS_CA');
-  const serverPublicKey = readSetting('DB_SERVER_PUBLIC_KEY')?.replace(/[\s\0]+$/, '').trimStart();
+  const rawPublicKey = readSetting(keySetting);
+  const serverPublicKey = rawPublicKey === undefined ? undefined : rawPublicKey
+    .replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n');
   if (ca !== undefined) {
     try { new X509Certificate(ca); }
     catch { throw configError('DB_TLS_CA must contain a PEM certificate.'); }
@@ -42,7 +50,7 @@ function createPool() {
       if (!publicPem.test(serverPublicKey) || createPublicKey(serverPublicKey).asymmetricKeyType !== 'rsa') {
         throw new Error('Expected an RSA public key');
       }
-    } catch { throw configError('DB_SERVER_PUBLIC_KEY must contain a PEM RSA public key from the MySQL server.'); }
+    } catch { throw configError(keySetting + ' must point to a PEM RSA public key from the MySQL server.'); }
   }
   return mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
@@ -102,7 +110,7 @@ const connectionErrors = {
   ER_BAD_DB_ERROR: 'The configured database does not exist. Check DB_NAME in Workbench.',
   ER_NO_SUCH_TABLE: 'A required table is missing. Run npm run db:check and compare the schema.',
   ER_BAD_FIELD_ERROR: 'A required column is missing. Run npm run db:check and compare the schema.',
-  PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED: 'Configure DB_SERVER_PUBLIC_KEY with the trusted MySQL RSA public key, or use verified TLS.',
+  PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED: 'Configure DB_SERVER_PUBLIC_KEY_FILE with the trusted MySQL RSA public key, or use verified TLS.',
   HANDSHAKE_SSL_ERROR: 'MySQL TLS verification failed. Check the CA and database hostname.',
   PROTOCOL_CONNECTION_LOST: 'The MySQL connection was lost. Check the service and retry.',
   PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR: 'The MySQL connection is unavailable. Check the service and retry.',

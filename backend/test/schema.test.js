@@ -29,6 +29,12 @@ test('the consolidated check accepts the approved contract and ignores generated
   await assert.rejects(verifyConsolidatedSchema(schemaConnection(tables, 'utf8mb4_bin')), { code: 'DB_SCHEMA' });
 });
 
+test('the consolidated check accepts MySQL 8.4 inherited utf8mb4 charset formatting', async () => {
+  const tables = new Map(definitions.map(([name, ddl]) => [name,
+    ddl.replaceAll(' COLLATE utf8mb4_unicode_ci', ' CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci')]));
+  assert.equal((await verifyConsolidatedSchema(schemaConnection(tables))).length, 21);
+});
+
 test('the consolidated check reports missing and unexpected tables and changed definitions', async () => {
   const tables = new Map(definitions);
   tables.delete('audit_events');
