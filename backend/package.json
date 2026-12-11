@@ -8,6 +8,7 @@
     "check": "node src/setup.js check",
     "migrate": "node src/setup.js migrate",
     "admin": "node src/setup.js admin",
+    "admin:recover": "node src/setup.js admin-recover",
     "test": "node --test"
   },
   "dependencies": {

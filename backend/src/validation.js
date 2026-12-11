@@ -48,16 +48,16 @@ function decimal(value, name, integralDigits, precision) {
   return String(value).trim();
 }
 
-export function productInput(input) {
+export function productInput(input, { maxId, maxReorderLevel = 2147483647 } = {}) {
   return {
     sku: field(input.sku, 'SKU', 80).normalize('NFC').toUpperCase(),
     name: field(input.name, 'Product name', 200),
-    categoryId: integer(input.categoryId, 'Category'),
+    categoryId: integer(input.categoryId, 'Category', { max: maxId }),
     description: field(input.description, 'Description', 500, { optional: true }),
     dimensions: dimensions.map(key => decimal(input[key], key.replace('_mm', ' (mm)'), 11, 3)),
     machinery: field(input.machinery, 'Machinery', 250, { optional: true }),
     unitCost: decimal(input.unitCost, 'Unit cost', 12, 4),
     reorderLevel: input.reorderLevel == null || input.reorderLevel === '' ? null :
-      integer(input.reorderLevel, 'Reorder level', { min: 0 }),
+      integer(input.reorderLevel, 'Reorder level', { min: 0, max: maxReorderLevel }),
   };
 }

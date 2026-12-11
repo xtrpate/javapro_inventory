@@ -18,6 +18,7 @@ import { availableAt, availableRemnants, balancesFor, findById, inventoryRows, l
 import { findStockUnit, quantityInBoxes, stockQuantity, stockUnit, stockUnits } from './stockUnits.js';
 import { readDraft, useDraftParams, useDraftState } from './drafts.js';
 import { tx } from './transactionLabels.js';
+import { addStockPath } from './inventoryLinks.js';
 
 function ProductEditor({ row, close }) {
   const { data, perform } = useDemo();
@@ -195,6 +196,7 @@ function MainInventoryView() {
   const read = key => params.get(key) || '';
   const tab = ['full', 'remnants'].includes(read('tab')) ? read('tab') : 'all';
   const back = route.pathname + route.search;
+  const productFilter = read('product');
   const health = [read('health'), read('status')].find(value => value === 'Low Stock' || value === 'Out of Stock') || '';
   const statusFilter = health ? '' : read('status');
   const activeCard = health || (tab === 'remnants' && (!statusFilter || statusFilter === 'Available') ? 'Available Remnants'
@@ -250,6 +252,7 @@ function MainInventoryView() {
     (!/^\d+(?:\.\d{1,3})?$/.test(read(key)) || Number(read(key)) <= 0 || Number(read(key)) > 50000));
   const rows = inventory.filter(({ type, code, material, location, status, quantity }) =>
     (tab === 'all' || tab === type) &&
+    (!productFilter || Number(productFilter) === (type === 'full' ? material.id : material.product_id)) &&
     (!read('category') || material.category_id === Number(read('category'))) &&
     (!read('location') || location.id === Number(read('location'))) &&
     (!read('grade') || material.material === read('grade')) &&
@@ -274,6 +277,10 @@ function MainInventoryView() {
         })}
       </div>
       <div className="panel stack">
+        {productFilter && <div className="inventory-applied-filter">
+          <span role="status">Product filter · {findById(data.products, productFilter)?.name || 'Unavailable product'}</span>
+          <button type="button" onClick={() => filter('product')('')}>Clear Product Filter</button>
+        </div>}
         {(activeCard || statusFilter) && <div className="inventory-applied-filter">
           <span role="status">{health ? 'Product stock health · ' + health : 'Inventory filter · ' + (activeCard || statusFilter)}</span>
           {health && <small>Cards count products. The table shows a row per storage location.</small>}
@@ -312,7 +319,7 @@ function MainInventoryView() {
                 remnant ? dimensionsLabel(material) : specification({ ...material, material: '' }) || '—',
                 location.name, number(quantity), remnant ? 'Pieces' : stockUnit(material).label, <Badge>{status}</Badge>,
                 <div className="inventory-row-actions">
-                  {!remnant && <Link className="button inventory-add-stock" to={'/stock-in?from=inventory&' + query}>
+                  {!remnant && <Link className="button inventory-add-stock" to={addStockPath(material.id, location.id)}>
                     <IconPackageImport size={16} aria-hidden="true" />Add Stock
                   </Link>}
                   {quantity > 0 && <Link className="button" to={'/stock-out?' + query}>Release Material</Link>}

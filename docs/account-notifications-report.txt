@@ -1,0 +1,62 @@
+JAVAPRO INVENTORY — ACCOUNT PROFILE AND INVENTORY NOTIFICATIONS
+
+Header and account profile
+
+The prototype header uses the existing breadcrumb and sidebar controls, followed on the right by the notification bell, a separator, the account name and role, and a circular avatar with a dropdown indicator. The prototype uses its existing administrator record. Its current avatar shows JA, generated from Javapro Administrator. The reusable profile accepts an optional profile image and falls back to initials if the image cannot load.
+
+The account menu opens beneath the header. Settings opens the existing Settings page. Log Out displays a prototype message about authentication and leaves browser inventory data unchanged. The controls support keyboard focus and Escape, close on outside clicks and navigation, and allow one open popover at a time. The prototype remains active without the header badge.
+
+Alert rules and lifecycle
+
+The notification ledger uses the same product-level full-sized stock totals as Dashboard and Main Inventory. It sums available stock across active locations for each active product and excludes reusable remnants. A product has a Low Stock alert when stock is positive and at or below its reorder level. Zero stock triggers an Out of Stock alert, which appears above active warnings.
+
+Each product has at most one active stock alert. Quantity and reorder changes update that alert. A drop from Low Stock to Out of Stock marks the same alert unread again. Stock above the reorder level, or product deactivation, resolves the episode. If an eligible shortage returns, the new episode is unread and the previous episode remains in history.
+
+The bell counts all unread episodes, including unread resolved episodes. Mark All as Read and individual acknowledgement leave inventory balances, reorder levels, and resolution status intact. Inventory actions acknowledge their alert and open either Main Inventory with the product ID and applicable stock status, or the existing Stock In form with the product preselected. Stock In fills the valid default location, next reference, and current date and leaves the quantity for the employee to enter.
+
+The panel shows active and unread counts and All, Unread, and Resolved filters. The full Notifications page supports product-name or SKU search and filters for alert type, read status, active or resolved status, and creation date. Timestamps follow the prototype's time zone. Alerts use an anchored panel, and completed stock transactions continue to use the centered success dialog.
+
+Persistence
+
+Alerts are stored with the existing browser inventory snapshot. When an older snapshot loads, the application reconciles the current stock and adds any missing active alerts. Later stock postings, returns, and product or location updates reconcile through the same centralized service. Browser refresh retains the alert IDs, read timestamps, and resolved history. No existing inventory records need to be reset.
+
+Files created
+
+- frontend/src/prototype/AccountProfile.jsx
+- frontend/src/prototype/NotificationPanel.jsx
+- frontend/src/prototype/PrototypeAccount.jsx
+- frontend/src/prototype/inventoryLinks.js
+- frontend/src/prototype/stockAlerts.js
+- frontend/test/stock-alerts.test.js
+- docs/account-notifications-report.txt
+
+Files modified
+
+- frontend/src/Workspace.jsx
+- frontend/src/styles.css
+- frontend/src/prototype/Prototype.jsx
+- frontend/src/prototype/catalogue.jsx
+- frontend/src/prototype/components.jsx
+- frontend/src/prototype/prototype.css
+- frontend/src/prototype/service.js
+- frontend/test/material-service.test.js
+- frontend/test/prototype.spec.js
+
+Automated verification
+
+- 20 frontend unit and service tests passed. They covered initial reconciliation, stable IDs, escalation, partial restocking, resolution, new episodes, unused returns, reorder and activation changes, and exclusion of reusable remnants.
+- 18 Playwright prototype tests passed. The suite intentionally skipped 30 viewport variants. Browser coverage included global profile controls, keyboard dismissal, safe prototype logout, mark-as-read persistence, prefilled Stock In, centered success during a shortage, resolved history filtering after reload, and the existing inventory and reporting workflows.
+- Both open popovers passed axe accessibility and viewport-fit checks at browser widths of 320, 390, 1100, and 1440 pixels.
+- Frontend lint, the prototype build, and the production frontend build passed. The prototype build retained the existing size warning for the lazy-loaded Excel export module.
+
+Manual verification in an isolated prototype browser profile
+
+1. Open the profile on the Dashboard and another page. Confirm JA, the account name, and the role. Open it using Enter and navigate to Settings by keyboard. Reopen it and verify Escape and outside clicks close it. Select Log Out and verify the prototype message appears.
+2. Open the bell. Compare the active alerts to the Dashboard and check that Out of Stock appears before Low Stock. Mark them all as read, switch to Unread, then switch back to All. Refresh and confirm the bell count stays cleared while active shortages remain visible.
+3. Create an active test product with 15 pieces and a reorder level of 8. Issue 12 pieces. The Stock Out success dialog should stay centered, while the bell adds a Low Stock alert. Issue the remaining three pieces and verify the same alert escalates to Out of Stock and becomes unread.
+4. Use View Inventory to confirm the product and stock-health filters. Open the alert again and choose Add Stock. Confirm the product, location, reference, and date are populated and the quantity is empty. Post at most eight pieces to keep the alert active. Post enough to exceed eight and confirm it resolves.
+5. Open View All Notifications and search by the test SKU. Filter by type, read status, resolved status, and today’s date. Refresh to confirm the resolved alert remains in history. Issue stock back below the threshold to check that a new unread episode appears.
+
+Scope and future integration
+
+Notifications belong to this browser’s prototype inventory and support low stock and out of stock. Excel Import currently records simulated previews and import history. Stock-changing imports will need to write through the centralized service. Future integration requires a server-side inventory alert ledger, authenticated user identity, per-user read status, and an authenticated logout action.

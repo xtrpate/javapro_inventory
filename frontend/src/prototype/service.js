@@ -3,11 +3,16 @@ import { migrateMaterialProduct, snapshotMaterial, textField, validateProductMat
 import { prepareMaterialReturn, prepareRemnantIssue, transactionFields, updateRemnant } from './materialLedger.js';
 import { reconcileReferences, transactionReference } from './referenceNumbers.js';
 import { findStockUnit, stockQuantity, stockUnit } from './stockUnits.js';
+import { reconcileStockAlerts, stockAlertTypes } from './stockAlerts.js';
 
 export const storageKey = 'javapro.inventory.prototype.v1';
 export const receiptTypes = { initial: 'Initial Inventory', delivery: 'New Delivery', other: 'Other Receipt' };
 
 const isObject = row => row && typeof row === 'object' && !Array.isArray(row);
+const isStockAlert = alert => isObject(alert) && Object.hasOwn(stockAlertTypes, alert.type) &&
+  ['id', 'productName', 'sku', 'title'].every(key => typeof alert[key] === 'string') &&
+  ['createdAt', 'updatedAt'].every(key => Number.isFinite(Date.parse(alert[key]))) &&
+  Number.isSafeInteger(alert.productId);
 
 function materialState(saved) {
   const next = { ...saved,
@@ -16,6 +21,7 @@ function materialState(saved) {
     returns: saved.returns ?? [],
     remnantIssues: saved.remnantIssues ?? [],
     materialEvents: saved.materialEvents ?? [],
+    stockAlerts: Array.isArray(saved.stockAlerts) ? saved.stockAlerts.filter(isStockAlert) : [],
   };
   return { ...next, referenceCounters: reconcileReferences(next) };
 }
@@ -45,6 +51,10 @@ export function createDemoService(storage) {
   let data = restored || materialState(createFixtures());
   let incompatible = savedRaw !== null && !restored;
   const listeners = new Set();
+  function withStockAlerts(next) {
+    const stockAlerts = reconcileStockAlerts(next.stockAlerts, stockRows(next), new Date().toISOString());
+    return stockAlerts === next.stockAlerts ? next : { ...next, stockAlerts };
+  }
   function refresh() {
     const raw = read();
     if (raw === savedRaw) return;
@@ -52,12 +62,12 @@ export function createDemoService(storage) {
     if (!newer) throw new Error('Browser storage changed. Reload to inspect the inventory.');
     savedRaw = raw;
     incompatible = false;
-    data = newer;
+    data = withStockAlerts(newer);
     for (const listener of listeners) listener();
   }
   function commit(next, reset = false) {
     if (read() !== savedRaw) throw new Error('Inventory changed in another tab. Review and retry.');
-    next = { ...next, referenceCounters: reconcileReferences(next) };
+    next = withStockAlerts({ ...next, referenceCounters: reconcileReferences(next) });
     let persisted = true;
     try {
       if (incompatible && !reset) throw new Error('Preserve incompatible saved data.');
@@ -71,12 +81,24 @@ export function createDemoService(storage) {
     for (const listener of listeners) listener();
     return persisted;
   }
+  const reconciled = withStockAlerts(data);
+  if (reconciled !== data && read() === savedRaw) commit(reconciled);
+  else data = reconciled;
   return {
     getSnapshot: () => data,
+    syncStorage: refresh,
     hasIncompatibleStorage: () => incompatible,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    readStockAlerts(id) {
+      refresh();
+      const now = new Date().toISOString();
+      const stockAlerts = data.stockAlerts.map(alert => !alert.readAt && (id == null || alert.id === id)
+        ? { ...alert, readAt: now } : alert);
+      if (stockAlerts.some((alert, index) => alert !== data.stockAlerts[index])) return commit({ ...data, stockAlerts });
+      return true;
     },
     save(collection, { initial_quantity: initialQuantity, ...record }) {
       refresh();

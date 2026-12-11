@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Badge, Notice, Pager, Table } from '../ui.jsx';
-import { createDemoService } from './service.js';
+import { createDemoService, storageKey } from './service.js';
 import { nextReference } from './referenceNumbers.js';
 import { readDraft, writeDraft } from './drafts.js';
 import { tx } from './transactionLabels.js';
@@ -19,6 +19,15 @@ export function DemoProvider({ children }) {
   const [success, setSuccess] = useState(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => {
+    function sync(event) {
+      if (event.key !== storageKey) return;
+      try { service.syncStorage(); }
+      catch { /* The existing inventory remains usable if the latest browser data cannot be loaded. */ }
+    }
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
   function notify(message) {
     clearTimeout(timer.current);
     setToast(message);
@@ -32,7 +41,12 @@ export function DemoProvider({ children }) {
     setSuccess({ ...presentation, result, persisted });
     return result;
   }
-  return <DemoContext.Provider value={{ data, perform, notify }}>
+  function readStockAlerts(id) {
+    try {
+      if (!service.readStockAlerts(id)) notify('Read status could only be saved for this visit.');
+    } catch (error) { notify(error.message); }
+  }
+  return <DemoContext.Provider value={{ data, perform, notify, readStockAlerts }}>
     {children}
     {!toast && !success && service.hasIncompatibleStorage() && <div className="demo-toast">
       <Notice error="Saved inventory could not be loaded. The original browser data is preserved. The demo is operating with temporary data." />

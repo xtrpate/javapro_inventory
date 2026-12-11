@@ -18,23 +18,32 @@ function useSubmission() {
 export function Lookups({ type, admin }) {
   const state = useData('/lookups');
   const submission = useSubmission();
+  const [editing, setEditing] = useState(null);
   const title = type === 'categories' ? 'Categories' : 'Locations';
   const singular = type === 'categories' ? 'category' : 'location';
   return <Page title={title}>
-    {admin && <form className="panel inline-form" onSubmit={event => {
+    {admin && <form key={editing?.id ?? 'new'} className="panel inline-form" onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
       const body = Object.fromEntries(new FormData(form));
       submission.run(async () => {
-        await api('/' + type, { body, method: 'POST' });
-        form.reset(); state.retry();
-        return 'Added ' + body.name + '.';
+        if (editing) await api('/' + type + '/' + editing.id, { body: { ...body, active: body.active === 'true' }, method: 'PATCH' });
+        else await api('/' + type, { body, method: 'POST' });
+        form.reset(); setEditing(null); state.retry();
+        return (editing ? 'Updated ' : 'Added ') + body.name + '.';
       });
-    }}><label>Name<input name="name" required maxLength="120" /></label>
-      <button disabled={submission.busy} className="primary">Add {singular}</button></form>}
+    }}><label>Name<input name="name" required maxLength="120" defaultValue={editing?.name} /></label>
+      {editing && <label>Status<select aria-label="Status" name="active" defaultValue={String(Boolean(editing.active))}>
+        <option value="true">Active</option><option value="false">Inactive</option>
+      </select></label>}
+      <button disabled={submission.busy} className="primary">{editing ? 'Save ' : 'Add '}{singular}</button>
+      {editing && <button disabled={submission.busy} type="button" onClick={() => { setEditing(null); submission.clear(); }}>Cancel</button>}
+    </form>}
     <Notice {...submission.feedback} />
     <div className="panel spaced"><Data state={state}>{data =>
-      <Table label={title} columns={['Name']} rows={data[type].map(row => ({ key: row.id, cells: [row.name] }))} />
+      <Table label={title} columns={['Name', ...(data.catalogue ? ['Status', ...(admin ? ['Actions'] : [])] : [])]}
+        rows={data[type].map(row => ({ key: row.id, cells: [row.name, ...(data.catalogue ? [<Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
+          ...(admin ? [<button disabled={submission.busy} type="button" onClick={() => { submission.clear(); setEditing(row); }}>Edit</button>] : [])] : [])] }))} />
     }</Data></div>
   </Page>;
 }
@@ -109,10 +118,10 @@ export function Import() {
 export function Settings({ user }) {
   const submission = useSubmission();
   return <Page title="Settings">
-    <section className="panel"><h2>Account and inventory</h2><dl className="specs">
+    <section className="panel"><h2>Account details</h2><dl className="specs">
       <div><dt>Account</dt><dd>{user.username}</dd></div>
+      {user.name && <div><dt>Display name</dt><dd>{user.name}</dd></div>}
       <div><dt>Role</dt><dd>{user.role === 'admin' ? 'Administrator' : 'Inventory staff'}</dd></div>
-      <div><dt>Stock unit</dt><dd>Pieces</dd></div><div><dt>Time zone</dt><dd>Asia/Singapore</dd></div>
     </dl></section>
     <form className="panel stack spaced" onSubmit={event => {
       event.preventDefault();
@@ -149,13 +158,15 @@ export function Users({ user }) {
       });
     }}><h2>Add account</h2><div className="form-grid">
       <label>Username<input name="username" required maxLength="80" autoComplete="off" /></label>
+      <label>Display name<input name="displayName" maxLength="160" /></label>
       <label>Temporary password<input name="password" type="password" required minLength="12" maxLength="128" autoComplete="new-password" /></label>
       <label>Role<select name="role"><option value="staff">Inventory staff</option><option value="admin">Administrator</option></select></label>
     </div><Notice {...submission.feedback} /><div className="actions"><button className="primary" disabled={submission.busy}>Create account</button></div></form>
     <div className="panel spaced"><Notice message={activation.feedback.message} />
-      <Data state={state}>{data => <Table label="User accounts" columns={['Username','Role','Status','Actions']}
+      <Data state={state}>{data => <Table label="User accounts" columns={['Username', 'Display name', 'Role','Status','Actions']}
         rows={data.map(row => ({ key: row.id, cells: [
-          row.username, row.role === 'admin' ? 'Administrator' : 'Inventory staff', <Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
+          row.username, row.name || '—',
+          row.role === 'admin' ? 'Administrator' : 'Inventory staff', <Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
           row.id === user.id ? null : <button onClick={() => { activation.clear(); setSelected(row); }}>{row.active ? 'Deactivate' : 'Reactivate'}</button>,
         ] }))} />}</Data>
     </div>

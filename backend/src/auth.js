@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { db, transaction } from './db.js';
+import { consolidatedDatabase } from './schema.js';
 import { HttpError, password, username } from './validation.js';
 
 const derive = promisify(scrypt);
@@ -9,6 +10,8 @@ const lifetime = 8 * 60 * 60 * 1000;
 const secure = process.env.COOKIE_SECURE === 'true';
 const cookieOptions = { httpOnly: true, secure, sameSite: 'strict', path: '/' };
 const missingUserHash = '00000000000000000000000000000000:' + '00'.repeat(64);
+const consolidated = process.env.DB_NAME === consolidatedDatabase;
+const sessionFields = 'u.id, u.username, u.role' + (consolidated ? ', u.display_name, u.avatar_path' : '');
 
 export async function hashPassword(value) {
   const salt = randomBytes(16).toString('hex');
@@ -21,15 +24,25 @@ function hashToken(token) {
 }
 
 async function matchesPassword(value, stored) {
-  const [salt, hash] = stored.split(':');
-  return timingSafeEqual(await derive(value, salt, 64), Buffer.from(hash, 'hex'));
+  const valid = typeof stored === 'string' && /^[a-f\d]{32}:[a-f\d]{128}$/i.test(stored);
+  const [salt, hash] = (valid ? stored : missingUserHash).split(':');
+  const matches = timingSafeEqual(await derive(value, salt, 64), Buffer.from(hash, 'hex'));
+  return valid && matches;
+}
+
+function sessionAccount(user) {
+  const { id, username, role } = user;
+  if (!consolidated) return { id, username, role };
+  const avatar = user.avatar_path;
+  const profileImage = typeof avatar === 'string' && /^\/(?!\/)[^\\\s]*$/.test(avatar) ? avatar : null;
+  return { id, username, role, name: user.display_name?.trim() || username, profileImage };
 }
 
 export async function signIn(req, res) {
   const name = username(req.body?.username);
   const value = password(req.body?.password);
   const [[user]] = await db.execute(
-    'SELECT id, username, password_hash, role FROM users WHERE username = ? AND active = 1', [name],
+    'SELECT ' + sessionFields + ', u.password_hash FROM users u WHERE u.username = ? AND u.active = TRUE', [name],
   );
   if (!(await matchesPassword(value, user?.password_hash ?? missingUserHash)) || !user) {
     throw new HttpError(401, 'Invalid username or password.');
@@ -41,7 +54,7 @@ export async function signIn(req, res) {
   [hashToken(token), new Date(Date.now() + lifetime), user.id, user.password_hash]);
   if (!session.affectedRows) throw new HttpError(401, 'Invalid username or password.');
   res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime });
-  res.json({ id: user.id, username: user.username, role: user.role });
+  res.json(sessionAccount(user));
 }
 
 export async function authenticate(req, _res, next) {
@@ -50,11 +63,11 @@ export async function authenticate(req, _res, next) {
   if (!match) throw new HttpError(401, 'Sign in to continue.');
   req.tokenHash = hashToken(match[1]);
   const [[user]] = await db.execute(
-    'SELECT u.id, u.username, u.role FROM sessions s JOIN users u ON u.id = s.user_id ' +
+    'SELECT ' + sessionFields + ' FROM sessions s JOIN users u ON u.id = s.user_id ' +
     'WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP() AND u.active = 1', [req.tokenHash],
   );
   if (!user) throw new HttpError(401, 'Session expired. Sign in to continue.');
-  req.user = user;
+  req.user = sessionAccount(user);
   next();
 }
 
@@ -73,7 +86,8 @@ export async function changePassword(req, res) {
   const hash = await hashPassword(replacement);
   await transaction(async connection => {
     const [result] = await connection.execute(
-      'UPDATE users SET password_hash=? WHERE id=? AND password_hash=? AND active=TRUE',
+      'UPDATE users SET password_hash=?' + (consolidated ? ', updated_at=UTC_TIMESTAMP()' : '') +
+      ' WHERE id=? AND password_hash=? AND active=TRUE',
       [hash, req.user.id, user.password_hash],
     );
     if (!result.affectedRows) throw new HttpError(409, 'Account changed. Sign in again.');

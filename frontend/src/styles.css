@@ -73,8 +73,9 @@ label { display: block; color: var(--navy); font-weight: 600; font-size: .9rem; 
 }
 .crumbs, .account { display: flex; align-items: center; gap: 12px; font-size: .88rem; color: var(--muted); }
 .crumbs strong { color: var(--navy); }
-.account span { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account > span { max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account button { white-space: nowrap; }
+.authenticated-account { position: relative; color: var(--navy); }
 .menu-mobile, .menu-desktop { display: inline-grid; place-items: center; width: 44px; padding: 0; flex: none; }
 .menu-mobile, .overlay { display: none; }
 .workspace > main { padding: 26px clamp(12px, 2.6vw, 40px) 40px; width: 100%; max-width: 1620px; }
@@ -166,7 +167,7 @@ dialog .actions { margin-top: 14px; }
   .drawer-open .overlay { display: block; position: fixed; inset: 0; z-index: 4; border: 0; border-radius: 0; background: rgb(10 21 48 / 58%); }
 }
 @media (max-width: 660px) {
-  .account span { display: none; }
+  .account > span { display: none; }
   .crumbs span:not(.sr-only) { font-size: .76rem; }
   .metrics { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
   .metric { padding: 12px; }

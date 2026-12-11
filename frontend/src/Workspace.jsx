@@ -3,6 +3,10 @@ import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import IconArrowsExchange from '@tabler/icons-react/icons/IconArrowsExchange';
 import IconBox from '@tabler/icons-react/icons/IconBox';
 import IconBuildingWarehouse from '@tabler/icons-react/icons/IconBuildingWarehouse';
+import IconAddressBook from '@tabler/icons-react/icons/IconAddressBook';
+import IconAdjustments from '@tabler/icons-react/icons/IconAdjustments';
+import IconArrowRight from '@tabler/icons-react/icons/IconArrowRight';
+import IconTrash from '@tabler/icons-react/icons/IconTrash';
 import IconChartBar from '@tabler/icons-react/icons/IconChartBar';
 import IconFileSpreadsheet from '@tabler/icons-react/icons/IconFileSpreadsheet';
 import IconLayoutDashboard from '@tabler/icons-react/icons/IconLayoutDashboard';
@@ -36,11 +40,12 @@ function RemnantIcon({ size, stroke, ...props }) {
 const groups = [
   ['Overview', [['/', 'Dashboard', IconLayoutDashboard]]],
   ['Catalogue', [['/products', 'Product Master', IconBox], ['/categories', 'Categories', IconTags], ['/locations', 'Locations', IconBuildingWarehouse]]],
-  ['Inventory', [['/inventory', 'Inventory', IconChartBar, false, 'prototype'],
-    ['/opening-stock', 'Opening Stock', IconStack2, true, 'integrated'], ['/stock-in', 'Stock In', IconPackageImport], ['/stock-out', 'Stock Out', IconPackageExport], ['/movements', 'Movements', IconArrowsExchange],
-    ['/returns', 'Material Returns', IconArrowBackUp, false, 'prototype'], ['/remnants', 'Remnant Inventory', RemnantIcon, false, 'prototype'],
-    ['/stock', 'Stock Levels', IconChartBar, false, 'integrated'], ['/search', 'Product Search', IconSearch]]],
-  ['Operations', [['/import', 'Excel Import', IconFileSpreadsheet, true], ['/reports', 'Reports', IconReport]]],
+  ['Inventory', [['/inventory', 'Inventory', IconChartBar],
+    ['/opening-stock', 'Opening Stock', IconStack2, true], ['/stock-in', 'Stock In', IconPackageImport], ['/stock-out', 'Stock Out', IconPackageExport],
+    ['/transfers', 'Storage Transfers', IconArrowRight], ['/adjustments', 'Stock Adjustments', IconAdjustments], ['/disposal', 'Material Disposal', IconTrash],
+    ['/returns', 'Material Returns', IconArrowBackUp], ['/remnants', 'Remnant Inventory', RemnantIcon],
+    ['/movements', 'Movements', IconArrowsExchange], ['/search', 'Product Search', IconSearch]]],
+  ['Operations', [['/customers', 'Customers', IconAddressBook], ['/import', 'Excel Import', IconFileSpreadsheet, true], ['/reports', 'Reports', IconReport]]],
   ['Administration', [['/users', 'Users', IconUsers, true], ['/settings', 'Settings', IconSettings]]],
 ];
 const links = groups.flatMap(([, entries]) => entries);
@@ -69,7 +74,7 @@ export function Brand() {
   </div>;
 }
 
-export function Workspace({ user, account, error, prototype = false }) {
+export function Workspace({ user, account, error }) {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
   const [width, setWidth] = useState(readSidebarWidth);
@@ -80,7 +85,7 @@ export function Workspace({ user, account, error, prototype = false }) {
   const WidthIcon = compact ? IconLayoutSidebarLeftExpand : IconLayoutSidebarLeftCollapse;
   const widthLabel = compact ? 'Expand sidebar' : 'Collapse sidebar';
   const current = links.find(([path]) => path === pathname)?.[1] ||
-    (pathname.startsWith('/products/') ? 'Product Master' : 'Inventory');
+    (pathname.startsWith('/products/') ? 'Product Master' : pathname === '/notifications' ? 'Notifications' : 'Inventory');
 
   function toggleWidth() {
     const next = compact ? 'expanded' : 'compact';
@@ -114,8 +119,7 @@ export function Workspace({ user, account, error, prototype = false }) {
       </div>
       <nav aria-label="Main navigation">
         {groups.map(([group, entries]) => {
-          const visible = entries.filter(([, , , adminOnly, mode]) =>
-            (!mode || mode === (prototype ? 'prototype' : 'integrated')) && (!adminOnly || user.role === 'admin'));
+          const visible = entries.filter(([, , , adminOnly]) => !adminOnly || user.role === 'admin');
           return visible.length > 0 && <div className="nav-group" key={group}>
             <div className="nav-label">{group}</div>
             {visible.map(([path, label, Icon]) => <NavLink end={path === '/'} key={path} to={path} onClick={() => setDrawer(false)}>

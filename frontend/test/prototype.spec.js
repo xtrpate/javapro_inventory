@@ -18,6 +18,139 @@ async function dismissSuccess(page) {
   await expect(success).toHaveCount(0);
 }
 
+test('global account controls, alert filters and navigation work across prototype pages', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Complete header interactions run on desktop.');
+  await page.goto('/products');
+  const header = page.getByRole('banner');
+  const profile = header.getByRole('button', { name: /^Account menu for Javapro Administrator/ });
+  const bell = header.getByRole('button', { name: /^Notifications/ });
+  const account = header.getByRole('region', { name: 'Account menu' });
+  const panel = header.getByRole('region', { name: 'Notifications' });
+  await expect(header.getByText('Demo mode')).toHaveCount(0);
+  await expect(profile).toContainText('Javapro Administrator');
+  await expect(profile.locator('.profile-avatar')).toHaveText('JA');
+  expect(await profile.evaluate(button => button.querySelector('strong').getBoundingClientRect().right <
+    button.querySelector('.profile-avatar').getBoundingClientRect().left)).toBe(true);
+  await profile.focus();
+  await profile.press('Enter');
+  await expect(account.getByRole('link', { name: 'Settings' })).toBeFocused();
+  await page.evaluate(axe.source);
+  expect(await page.evaluate(async () => (await globalThis.axe.run()).violations.map(row => row.id))).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(profile).toBeFocused();
+  await expect(account).toHaveCount(0);
+  await profile.click();
+  await page.getByRole('heading', { name: 'Product Master' }).click();
+  await expect(account).toHaveCount(0);
+  await profile.click();
+  await account.getByRole('link', { name: 'Settings' }).click();
+  await expect(page).toHaveURL('/settings');
+  await expect(account).toHaveCount(0);
+
+  const before = await page.evaluate(key => localStorage.getItem(key), storageKey);
+  await profile.click();
+  await account.getByRole('button', { name: 'Log Out' }).click();
+  await expect(page.getByText('Log Out is a prototype action. Authentication is not connected.')).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), storageKey)).toBe(before);
+
+  await profile.click();
+  await bell.click();
+  await expect(account).toHaveCount(0);
+  const activeCount = JSON.parse(before).stockAlerts.length;
+  await expect(bell).toHaveAccessibleName('Notifications, ' + activeCount + ' unread');
+  await expect(panel.getByRole('status')).toHaveText(`${activeCount} unread · ${activeCount} active inventory alerts`);
+  await expect(panel.locator('.stock-alert').first()).toContainText('Out of Stock');
+  expect(await page.evaluate(async () => (await globalThis.axe.run()).violations.map(row => row.id))).toEqual([]);
+  await panel.getByRole('button', { name: 'Mark All as Read' }).click();
+  await expect(bell).toHaveAccessibleName('Notifications');
+  await expect(panel).toContainText("You're all caught up.");
+  await expect(panel.locator('.stock-alert')).toHaveCount(activeCount);
+  await panel.getByRole('button', { name: 'Unread', exact: true }).click();
+  await expect(panel.locator('.stock-alert')).toHaveCount(0);
+  await page.reload();
+  await expect(bell).toHaveAccessibleName('Notifications');
+  await bell.click();
+  await expect(panel.getByRole('status')).toContainText(activeCount + ' active inventory alerts');
+
+  const target = JSON.parse(before).stockAlerts.find(alert => alert.type === 'LOW_STOCK');
+  const card = panel.locator('.stock-alert').filter({ hasText: target.title });
+  await card.getByRole('link', { name: 'View Inventory' }).click();
+  await expect(page).toHaveURL(new RegExp('/inventory\\?.*product=' + target.productId + '.*health=Low\\+Stock'));
+  const inventory = page.getByRole('region', { name: 'Main Inventory', exact: true });
+  await expect(inventory.getByRole('row').nth(1)).toContainText(target.sku);
+  await bell.click();
+  await card.getByRole('link', { name: 'Add Stock' }).click();
+  await expect(page.getByRole('combobox', { name: 'Product Name on line 1' })).toHaveValue(target.sku + ' · ' + target.productName);
+  await expect(page.getByLabel('Storage Location on line 1')).not.toHaveValue('');
+  await expect(page.getByLabel('Reference No.', { exact: true })).toHaveValue(/^IN-\d+$/);
+  await expect(page.getByLabel('Transaction Date', { exact: true })).toHaveValue(demoDate());
+  await expect(page.getByLabel('Quantity Received on line 1')).toHaveValue('');
+  expect(JSON.parse(await page.evaluate(key => localStorage.getItem(key), storageKey)).movements).toEqual(JSON.parse(before).movements);
+});
+
+test('posting a shortage retains the success dialog and resolved alerts have searchable history', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Transaction and history interaction runs on desktop.');
+  const service = createDemoService(null);
+  const initial = service.getSnapshot();
+  for (const row of initial.products) service.save('products', { ...row, active: false });
+  service.save('products', { sku: 'NOTICE-BRG', name: 'Notice Bearings', category_id: 4, location_id: 4,
+    active: true, unit: 'pieces', reorder_level: 8, initial_quantity: 15 });
+  await page.addInitScript(({ key, state }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify(state));
+  }, { key: storageKey, state: { ...service.getSnapshot(), stockAlerts: [] } });
+  await page.goto('/stock-out');
+  const bell = page.getByRole('button', { name: /^Notifications/ });
+  const panel = page.getByRole('banner').getByRole('region', { name: 'Notifications' });
+  await bell.click();
+  await expect(panel).toContainText('No active inventory alerts.');
+  await page.keyboard.press('Escape');
+  await chooseProduct(page, 1, 'NOTICE-BRG');
+  await page.getByLabel('Quantity Issued on line 1').fill('12');
+  await page.getByLabel('Purpose / Reason').fill('Notification test');
+  await page.getByRole('button', { name: 'Review posting' }).click();
+  await page.getByRole('button', { name: 'Confirm Stock Out', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Stock Out Successful' })).toBeVisible();
+  await expect(panel).toHaveCount(0);
+  await dismissSuccess(page);
+  await expect(bell).toHaveAccessibleName('Notifications, 1 unread');
+  await bell.click();
+  await expect(panel).toContainText('Low Stock — Notice Bearings');
+  await panel.getByRole('link', { name: 'Add Stock' }).click();
+  await page.getByLabel('Quantity Received on line 1').fill('10');
+  await page.getByRole('button', { name: 'Review posting' }).click();
+  await page.getByRole('button', { name: 'Confirm Stock In', exact: true }).click();
+  await dismissSuccess(page);
+  await bell.click();
+  await expect(panel).toContainText('No active inventory alerts.');
+  await panel.getByRole('button', { name: 'Resolved', exact: true }).click();
+  await expect(panel).toContainText('Last recorded stock');
+  await panel.getByRole('link', { name: 'View All Notifications' }).click();
+  await expect(page).toHaveURL('/notifications');
+  await page.reload();
+  await page.getByRole('searchbox').fill('NOTICE-BRG');
+  await page.getByRole('combobox', { name: 'Alert status' }).selectOption('resolved');
+  await page.getByRole('combobox', { name: 'Read status' }).selectOption('read');
+  await page.getByRole('combobox', { name: 'Notification type' }).selectOption('LOW_STOCK');
+  await page.getByLabel('Created on').fill(demoDate());
+  await expect(page.locator('.stock-alert')).toHaveCount(1);
+  await expect(page.locator('.stock-alert')).toContainText('NOTICE-BRG · Resolved');
+  await page.getByRole('combobox', { name: 'Alert status' }).selectOption('active');
+  await expect(page.getByText('No notifications match the selected filters.')).toBeVisible();
+});
+
+test('header notifications and profile fit the viewport', async ({ page }, info) => {
+  test.skip(info.project.name !== 'mobile', 'Narrow-screen popover coverage.');
+  await page.goto('/reports');
+  const header = page.getByRole('banner');
+  await header.getByRole('button', { name: /^Notifications/ }).click();
+  const panel = header.getByRole('region', { name: 'Notifications' });
+  function fits(node) { const box = node.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight; }
+  expect(await panel.evaluate(fits)).toBe(true);
+  await header.getByRole('button', { name: /^Account menu/ }).click();
+  expect(await header.getByRole('region', { name: 'Account menu' }).evaluate(fits)).toBe(true);
+  await expect(panel).toHaveCount(0);
+});
+
 test('dashboard and all inventory pages render without API requests', async ({ page }, info) => {
   const api = [];
   const errors = [];
@@ -66,6 +199,7 @@ test('dashboard and all inventory pages render without API requests', async ({ p
   for (const label of ['Product Master','Categories','Locations','Main Inventory','Stock In','Stock Out',
     'Material Returns','Remnant Inventory','Product Search','Movements','Excel Import','Reports','Users','Settings']) {
     await navigate(page,label,info.project.name === 'mobile');
+    await expect(page.getByRole('banner').getByRole('button', { name: /^Account menu for Javapro Administrator/ })).toBeVisible();
     await expect(page.getByRole('heading',{ name:label === 'Locations' ? 'Storage Locations' : label,exact:true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toEqual(await page.evaluate(() => window.innerWidth));
   }

@@ -178,12 +178,13 @@ test('creates product and opening boxes atomically and protects the posted unit'
   const storage = memoryStorage();
   let service = createDemoService(storage);
   const original = service.getSnapshot();
+  const initialStorage = storage.getItem();
   const draft = { sku: 'BOX-BOLTS', name: 'Box of hex bolts', category_id: 4, location_id: 4,
     reorder_level: 2, active: true, unit: 'boxes', initial_quantity: 3 };
   assert.throws(() => service.save('products', draft), /quantity per box/);
   assert.throws(() => service.save('products', { ...draft, quantity_per_box: 100, initial_quantity: '1.5' }), /whole starting quantity/);
   assert.deepEqual(service.getSnapshot(), original);
-  assert.equal(storage.getItem(), null);
+  assert.equal(storage.getItem(), initialStorage);
   assert.equal(service.save('products', { ...draft, quantity_per_box: 100 }).reference, 'IN-000001');
   service = createDemoService(storage);
   const product = service.getSnapshot().products.at(-1);

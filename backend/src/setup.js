@@ -1,8 +1,9 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { hashPassword } from './auth.js';
-import { checkConnection, databaseIssue, db } from './db.js';
-import { openingSchemaState, readInventorySchema, verifyBaseSchema, verifyInventorySchema } from './schema.js';
-import { username } from './validation.js';
+import { checkConnection, databaseIssue, db, transaction, withConnection } from './db.js';
+import { consolidatedDatabase, openingSchemaState, readInventorySchema, schemaError, verifyBaseSchema,
+  verifyConsolidatedSchema, verifyInventorySchema } from './schema.js';
+import { field, integer, username } from './validation.js';
 
 async function migrate() {
   const folder = new URL('../../database/migrations/', import.meta.url);
@@ -40,27 +41,81 @@ async function migrate() {
   }
 }
 
+async function createInitialAdministrator(name, hash) {
+  const displayName = field(process.env.ADMIN_DISPLAY_NAME || 'Javapro Administrator', 'Display name', 160);
+  await withConnection(async connection => {
+    await checkConnection(connection);
+    await verifyConsolidatedSchema(connection);
+    const lock = 'javapro_inventory_admin_bootstrap';
+    const [[result]] = await connection.execute('SELECT GET_LOCK(?, 10) AS locked', [lock]);
+    if (Number(result.locked) !== 1) throw schemaError('Another administrator setup is running. Try again shortly.');
+    try {
+      const [[account]] = await connection.execute("SELECT EXISTS(SELECT 1 FROM users WHERE role='admin' AND active=TRUE) AS present");
+      if (Number(account.present)) throw schemaError('An active administrator already exists. Use the Users page to manage accounts.');
+      await connection.execute("INSERT INTO users (username,password_hash,role,active,display_name) VALUES (?,?,'admin',TRUE,?)",
+        [name, hash, displayName]);
+    } finally {
+      await connection.execute('SELECT RELEASE_LOCK(?)', [lock]);
+    }
+  });
+}
+
 try {
-  if (process.argv[2] === 'migrate') await migrate();
-  if (process.argv[2] === 'check') {
+  const action = process.argv[2];
+  const consolidated = process.env.DB_NAME === consolidatedDatabase;
+  if (consolidated && action === 'migrate') {
+    throw schemaError('Historical migrations are disabled for javapro_inventory. Run npm run db:check for read-only verification.');
+  }
+  if (action === 'admin-recover') {
+    if (!consolidated) throw schemaError('Administrator recovery requires DB_NAME=javapro_inventory.');
+    const id = integer(process.env.ADMIN_USER_ID, 'Administrator ID', { max: 4294967295 });
+    const name = username(process.env.ADMIN_USERNAME);
+    const hash = await hashPassword(process.env.ADMIN_PASSWORD);
+    await transaction(async connection => {
+      await checkConnection(connection);
+      await verifyConsolidatedSchema(connection);
+      const [result] = await connection.execute(`UPDATE users SET password_hash=?, updated_at=UTC_TIMESTAMP()
+        WHERE id=? AND username=? AND role='admin' AND active=TRUE
+        AND NOT REGEXP_LIKE(password_hash, '^[0-9a-fA-F]{32}:[0-9a-fA-F]{128}$', 'c')`, [hash, id, name]);
+      if (!result.affectedRows) throw schemaError('No matching active administrator with an incompatible hash. No credentials changed.');
+      await connection.execute('DELETE FROM sessions WHERE user_id=?', [id]);
+    });
+    console.log('Restored the login password for administrator ' + name + ' and revoked its previous sessions.');
+  }
+  if (action === 'migrate') await migrate();
+  if (action === 'check') {
     const { database_name, server_version } = await checkConnection();
     console.log('Connected to MySQL ' + server_version + ', database ' + database_name + '.');
-    const tables = await verifyInventorySchema(db);
-    console.log('Verified inventory tables: ' + tables.join(', '));
-    console.log('Verified import_batches.payload, kind and effective_date.');
-    const name = username(process.env.ADMIN_USERNAME || 'admin');
-    const [[account]] = await db.execute('SELECT role,active FROM users WHERE username=?', [name]);
-    console.log(!account ? 'Configured administrator username is available.' :
-      account.role === 'admin' && account.active ? 'Configured administrator exists and is active.' :
-        'Configured username exists with a different role or is inactive.');
+    if (consolidated) {
+      await withConnection(async connection => {
+        const tables = await verifyConsolidatedSchema(connection);
+        const [[history]] = await connection.query('SELECT COUNT(*) AS entries FROM schema_migrations');
+        const [[account]] = await connection.query("SELECT EXISTS(SELECT 1 FROM users WHERE role='admin' AND active=TRUE) AS present");
+        console.log('Verified all ' + tables.length + ' consolidated table definitions.');
+        console.log('Recorded migrations: ' + history.entries + '. Inventory integration is pending.');
+        console.log(Number(account.present) ? 'An active administrator exists.' : 'No active administrator exists.');
+      });
+    } else {
+      const tables = await verifyInventorySchema(db);
+      console.log('Verified inventory tables: ' + tables.join(', '));
+      console.log('Verified import_batches.payload, kind and effective_date.');
+      const name = username(process.env.ADMIN_USERNAME || 'admin');
+      const [[account]] = await db.execute('SELECT role,active FROM users WHERE username=?', [name]);
+      console.log(!account ? 'Configured administrator username is available.' :
+        account.role === 'admin' && account.active ? 'Configured administrator exists and is active.' :
+          'Configured username exists with a different role or is inactive.');
+    }
   }
-  if (process.argv[2] === 'admin') {
+  if (action === 'admin') {
     const name = username(process.env.ADMIN_USERNAME || 'admin');
     const hash = await hashPassword(process.env.ADMIN_PASSWORD);
-    const { database_name } = await checkConnection();
-    await verifyInventorySchema(db);
-    await db.execute("INSERT INTO users (username,password_hash,role,active) VALUES (?,?,'admin',TRUE)", [name, hash]);
-    console.log('Created active administrator ' + name + ' in ' + database_name + '.');
+    if (consolidated) await createInitialAdministrator(name, hash);
+    else {
+      await checkConnection();
+      await verifyInventorySchema(db);
+      await db.execute("INSERT INTO users (username,password_hash,role,active) VALUES (?,?,'admin',TRUE)", [name, hash]);
+    }
+    console.log('Created active administrator ' + name + ' in ' + process.env.DB_NAME + '.');
   }
 } catch (error) {
   if (error.code === 'ER_DUP_ENTRY') console.error('That username already exists. Its account and password were not changed.');

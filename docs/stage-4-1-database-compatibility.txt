@@ -1,0 +1,64 @@
+﻿JAVAPRO INVENTORY — STAGE 4.1 DATABASE AND SCHEMA COMPATIBILITY
+Status: Stage 4.1 complete. Stage 4.2 awaits approval.
+
+Verified database connection
+
+The repository is on main. The backend uses the existing javapro@localhost application account with the trusted MySQL RSA key and the credentials already stored privately in the ignored root .env. The backend now selects javapro_inventory at 127.0.0.1:3306. The live server identified itself as MySQL Community Server - GPL 26.10.0.
+
+The application account verified the database defaults and all 21 base table definitions. The database and all tables use utf8mb4 and utf8mb4_unicode_ci. All tables use InnoDB. The schema contains 21 primary keys, 38 foreign keys, 18 additional unique constraints, 21 check constraints, and 72 indexes including primary and unique indexes. The reviewed DDL is in database/schema/javapro_inventory.sql. It contains schema definitions only and is used for comparison. Keep it outside database/migrations.
+
+schema_migrations contains zero entries. The read-only administrator-existence aggregate returned false without selecting usernames, hashes or tokens. No administrator was created.
+
+Audit and compatibility findings
+
+Historical migrations
+- Migration 001 compatibility checks passed for the legacy columns, primary keys and required unique keys in all nine core tables. The full DDL comparison confirms that the original primary key and foreign key structures in those tables are retained. The original import_batches.products column was already replaced as described in migration 002. Several tables have additional columns, indexes, and checks described below.
+- Migration 002's payload JSON, nullable effective date and original products/opening kinds are represented. Live kind also supports stock_in, stock_out and synchronization. The old verifier rejected the longer enum. Migration 002 must not run against this schema because the source products column is already absent, the target columns already exist, and the migration would define a narrower enum.
+- The consolidated verifier checks schema defaults, the expected 21 table names and their full MySQL definitions, including types, defaults, engines, collation, indexes, foreign keys and checks. It ignores the changing AUTO_INCREMENT counter. This is a strict baseline for the reviewed MySQL definitions. Review any DDL drift before accepting it into the contract. No historical migration was applied or marked as applied.
+
+Identity and catalogue
+- users retains the INT UNSIGNED primary key, unique username, password_hash definition and admin/staff enum. It adds nullable display_name, email, avatar_path and updated_at. sessions retains its BINARY(32) primary key, expires_at index and user foreign key with ON DELETE CASCADE. The existing authentication logic can be adapted to return identity fields in Stage 4.2. Current API serialization supplies only the legacy session identity.
+- categories and locations retain their unique names and add active flags. The existing lookup queries require active-state handling and the management endpoints need expansion in a later stage.
+- products retains unique text SKU and its required category foreign key. It adds the indexed default_location_id foreign key, material form and grade, stock unit, remnant tracking, wall thickness, second leg and timestamps. Dimension checks require positive values when provided. unit_cost remains DECIMAL(16,4) with a nonnegative check, and existing dimensions remain DECIMAL(14,3). The existing catalogue writes omit the new fields. The live definition has no dedicated quantity-per-box or product illustration field. Packaging and illustration persistence need an approved representation before those prototype fields are migrated.
+
+Stock ledger and audit
+- stock_balances retains its product/location composite primary key, unsigned quantities and has_movement flag. It adds a BIGINT UNSIGNED version. The legacy posting query does not increment that version.
+- stock_movements retains the original movement enum members and adds return, transfer, adjustment, disposal, remnant_out, remnant_return and remnant_transfer. It adds a unique nullable transaction_code, external_reference, customer_reference, remarks and a kind/date index. Unique request_id and reversal_of and the actor and reversal foreign keys are present. The current API does not allocate the new transaction code or implement all posting kinds.
+- stock_movement_lines retains its original composite primary key and balance/movement foreign keys. A unique auto-increment BIGINT id now supports references from other modules. Optional stock_before and stock_after must appear together and agree with quantity_delta when stored. The legacy writer does not populate them.
+- reference_sequences has a positive next_value check. audit_events has an actor foreign key and an entity/time index. The current backend has no bindings to either table. Reversals, reports and reconciliation must be reviewed for the extended movement kinds and dependencies before operations are enabled.
+
+Returns and remnants
+- material_issue_units links to a source movement line, requires positive piece numbers, and uniquely identifies each piece within that line.
+- material_returns links to the source Stock Out movement, its unique posting movement, and its processor. material_return_lines requires a positive quantity and exactly one source movement line or remnant issue event. An individually tracked issued unit and a remnant issue event may each appear in only one return line, and both require quantity one. Repeated partial accounting against the same issued unit or issue event needs an agreed approach before Stage 4.5.
+- remnants has a unique code, source return-line and parent foreign keys, a location, and an availability index. remnant_geometries stores one geometry per remnant with exact decimal dimensions and measures, positive-value checks, JSON geometry and a hash. material_events requires movement, actor and remnant links and keeps a unique remnant/movement/event-type tuple. Application-level lineage, remaining allowance and geometry conservation still require authoritative transaction rules.
+
+Excel and alerts
+- import_batches retains its digest uniqueness and requester foreign key. It adds approval fields and an import status enum. import_batch_rows links to its batch and optional product, storage location and posted movement line. Source sheet/row identity is unique within the batch and it stores the baseline balance version. Existing Excel commits update committed_at and do not maintain consolidated approval status, imported row linkage or version conflicts.
+- stock_alerts enforces one active episode per product with a unique generated active_product_id and tracks its revision. stock_alert_reads has a per-alert, per-user primary key and stores the read revision. The frontend prototype still uses its separate browser store for development. No API data was seeded from fixtures or LocalStorage.
+
+Connection and HTTP behavior
+
+- The existing mysql2 pool retains its four-second connection timeout, bounded pool and queue, prepared queries, verified TLS/RSA settings and graceful shutdown. Each borrowed connection sets its MySQL session time zone to +00:00. Live DECIMAL(14,3) and DECIMAL(16,4) queries returned exact strings. Transactions release connections, preserve the original failure when rolling back, and discard a connection if its rollback fails.
+- GET /api/health/live returns 200 when Express is listening. GET /api/health/database returns 200 when connectivity and the complete schema check succeed. GET /api/health/ready and GET /api/health remain at 503 for this database while the legacy operational routes are gated. Public error responses contain generic status messages. Server logs retain sanitized error descriptions.
+- The Workbench grant provides SELECT access to the new schema. The operational API and the administrator setup and historical migration commands are gated for javapro_inventory. The older integrated code remains available for separate legacy environments. No database, account, grant, migration history, or inventory rows were changed by this work.
+
+Files created or updated
+
+Created database/schema/javapro_inventory.sql and backend/test/schema.test.js. Updated this report, README.md, .env.example, the ignored local .env (DB_NAME only), and backend/src/db.js, backend/src/schema.js, backend/src/server.js and backend/src/setup.js. No frontend source was changed as part of Stage 4.1.
+
+Commands and results
+
+- git status --short, git branch --show-current, git check-ignore .env and git diff --check. Inspected source, SQL migrations and test entry points. The previous 1044 access error cleared after the Workbench grant.
+- Used the application's connection to read server metadata, database defaults, SHOW CREATE TABLE for all 21 tables, constraint and index metadata counts, the migration row count, and the active administrator boolean.
+- npm.cmd run db:check passed using the updated root .env. It confirmed all 21 definitions and zero migration entries.
+- npm.cmd test passed four backend tests. The existing write-capable MySQL integration test was skipped because no disposable target was supplied. It was not pointed at either existing schema.
+- node --test frontend/test/stock-alerts.test.js frontend/test/bulk-returns.test.js frontend/test/material-service.test.js frontend/test/dashboard-data.test.js passed all 20 tests.
+- npm.cmd run test:prototype passed 18 Playwright tests. The test suite intentionally skipped 30 viewport variants.
+- npm.cmd run lint, npm.cmd run build and npm.cmd run build:prototype passed. The prototype build reported the existing lazy Excel chunk size warning.
+- Read-only HTTP smoke tests ran against temporary backend processes. With the live connection, liveness and database health returned 200. On an unused local MySQL port, liveness returned 200 and database health returned 503. Readiness and session access were gated in both runs. Both temporary servers shut down cleanly. The first launch of the smoke harness inherited Node's stdin-only flag. The rerun used explicit child arguments and passed.
+
+Manual verification and next stage
+
+From the repository root, run npm.cmd run db:check. For HTTP checks, start npm.cmd run dev:backend and query /api/health/live, /api/health/database and /api/health/ready on the configured backend port. The expected responses are 200, 200 and 503, respectively.
+
+Stage 4.2 requires approval before account management or authentication changes. The immediate work after approval is to review the minimum users/sessions privileges, connect the existing authentication flow to the verified tables, and agree on initial administrator setup. Separate approval is required for schema alterations or migration-history registration.

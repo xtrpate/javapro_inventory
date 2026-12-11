@@ -2,42 +2,26 @@
 
 Raw-material inventory for JAVAPRO. React and Vite provide the workspace, Express serves the API, and MySQL stores the catalogue, balances and posting history.
 
-## Frontend prototype
+## Start the application
 
-The current development stage uses fictional industrial materials and a mock administrator profile. Start the prototype from the repository root:
+Run these commands from the repository root:
 
 ```powershell
 npm.cmd ci
 npm.cmd run dev
 ```
 
-Open [http://localhost:5173/](http://localhost:5173/). The dashboard opens directly and the `Demo mode` link opens Settings. This mode runs Vite alone. It uses browser storage and works without Express, MySQL, Workbench, a root `.env`, or an administrator account.
+Open [http://localhost:5173/](http://localhost:5173/) and sign in to the live database-backed application. The command starts both Vite and Express. Existing browser-stored records from earlier development are ignored. A failed backend request shows an error with a retry option, and unfinished workflows show their integration status.
 
-- Product Master, categories, storage locations and users support local editing and status changes. Product Search includes material, dimensions and storage location.
-- **Main Inventory** shows full-sized balances by location and individual reusable remnants. Use **Stock In → Initial Inventory** for the first receipt at a product and location, and **Stock Out** for releases. **Material Returns** reconciles unused stock, reusable offcuts, scrap, and consumption against issued pieces. Historical Opening Stock entries remain in Movements and reports.
-- Stock In, Stock Out, Material Returns and remnant identifiers use automatic references. See the [inventory guide](docs/inventory-management.md), [remnant workflow](docs/remnant-inventory.md) and [reference-numbering guide](docs/reference-numbering.md).
-- Excel Import demonstrates file selection, drag and drop, column mapping, validation review and confirmation with illustrative rows. The downloadable CSV is a sample template. Confirmation adds an entry to demo import history. The workbook itself is never parsed and the demo inventory is unchanged by import confirmation.
-- Reports provide a print preview and browser printing. Excel and PDF export buttons display placeholder notices. Password changes and account settings are visual placeholders.
+## Stage 4 database verification and account setup on Windows
 
-The prototype stores changes under the dedicated `javapro.inventory.prototype.v1` browser key. This data is fictional and browser-local. To restore the sample catalogue, transactions, users and preferences, use **Settings → Reset demo data** and confirm.
-
-`npm.cmd run lint`, `npm.cmd run test:prototype`, `node --test frontend/test/material-service.test.js` and `npm.cmd run build:prototype` verify the frontend. The prototype build is written to `frontend/dist-prototype`.
-
-## Integrated setup on Windows
-
-Authentication, administrator setup, real Excel imports, Express changes and database work are paused for the prototype stage. The integrated setup below is available when development resumes.
+The backend verifies the existing `javapro_inventory` database using the application account. Stages 4.2 and 4.3 open the account, catalogue, and lookup routes. Stage 4.3.1 adds verified, authenticated reads for recorded balances, movement history, dashboard activity and stock reconciliation. Transaction, remnant, import, customer, notification and other later-stage writes remain unavailable.
 
 Use Node.js 24 or later and standalone MySQL Community Server. This setup was tested with MySQL 26.10 and mysql2 3.26.5. MySQL Configurator can install MySQL as a Windows service. Check it with `Get-Service '*mysql*'`. In Workbench, create a **Standard TCP/IP** connection to `127.0.0.1:3306`. The Windows service runs independently of Workbench. [MySQL installation](https://dev.mysql.com/doc/refman/26.10/en/windows-installation.html) · [Workbench TCP/IP setup](https://dev.mysql.com/doc/workbench/en/wb-mysql-connections-methods-standard.html)
 
-For a **new** installation, create the schema first using your Workbench administrative connection:
+Copy `.env.example` to `.env` only if `.env` is absent. Use `DB_NAME=javapro_inventory`, `DB_USER=javapro`, and the existing private account password. Use a quoted dotenv value if it contains a literal `#`. The backend loads the root file regardless of its working directory. Process environment variables take precedence. Key and CA paths are relative to the repository root unless absolute.
 
-```sql
-CREATE DATABASE javapro CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
-```
-
-In Workbench **Users and Privileges**, create the application account `javapro` for the local host using `caching_sha2_password` and a private password. Give it access only to the `javapro` schema. Runtime access requires `SELECT`, `INSERT`, `UPDATE` and `DELETE`. Use a maintenance account with schema permissions for migrations. For an existing installation, verify the existing database and account in Workbench and keep their records and credentials.
-
-Copy `.env.example` to `.env` only if `.env` is absent. Set `DB_NAME=javapro`, `DB_USER=javapro`, and the account password there. Use a quoted dotenv value if it contains a literal `#`. The backend loads the root file regardless of its working directory. Process environment variables take precedence. Key and CA paths are relative to the repository root unless absolute.
+Schema verification uses the `SELECT` grant for the existing `javapro_inventory` schema. Inventory write grants and schema changes are reviewed separately. See the [Stage 4.1 compatibility report](docs/stage-4-1-database-compatibility.txt).
 
 ### Trusted RSA public key
 
@@ -56,16 +40,37 @@ Copy-Item -LiteralPath 'C:\Users\Windows\Desktop\mysql_workbench\Data\public_key
 
 Return to a normal PowerShell window for Node and VS Code. Use only the public PEM file, and leave the data directory permissions and the server private key in place. `.env` and the workspace key copy are excluded from Git. For a remote database, configure `DB_TLS_CA` and use the server hostname on its certificate. [MySQL RSA authentication](https://dev.mysql.com/doc/refman/26.10/en/caching-sha2-pluggable-authentication.html)
 
-### One-time verification and administrator setup
+### Verify the existing schema
 
 ```powershell
 npm.cmd ci
 npm.cmd run db:check
 ```
 
-`db:check` verifies the database connection, selected schema, inventory tables, primary and required unique keys, and opening import columns. On an empty database, run `npm.cmd run db:migrate` and then rerun the check. A database with both SQL migrations already applied through Workbench can run the app as-is. To reconcile migration history, `npm.cmd run db:migrate` verifies the existing schema before recording the migrations. It creates only absent initial tables and runs migration 002 only when the original `import_batches.products` definition is present. If the check reports a schema mismatch, compare `SHOW CREATE TABLE` with the migration SQL before changing the database.
+`db:check` compares all 21 live table definitions with the [verified schema contract](database/schema/javapro_inventory.sql), then reports the recorded migration count and whether an active administrator exists. Treat the contract as reference SQL. The historical migration command is disabled for `javapro_inventory`. Use `npm.cmd run dev:backend` to check the API endpoints.
 
-Create the initial administrator from a normal PowerShell terminal. Enter a password of 12 to 128 characters at the masked prompt:
+| Endpoint | Status on the verified Stage 4.1 database |
+| --- | --- |
+| `/api/health/live` | HTTP 200 when Express is serving requests |
+| `/api/health/database` | HTTP 200 after the database connection and schema checks pass |
+| `/api/health/ready`, `/api/health` | HTTP 503 while stock workflow integration is pending |
+
+If a schema definition changes, review its impact on the backend before updating the reference contract. Keep maintenance credentials separate from the application account.
+
+### Create the first administrator
+
+Run these grants in an administrative MySQL Workbench connection to authorize account and session changes for the existing application account. Keep the schema-level `SELECT` grant for connection verification and authentication lookups.
+
+```sql
+GRANT INSERT (username, password_hash, role, active, display_name),
+      UPDATE (active, password_hash, updated_at)
+ON `javapro_inventory`.`users` TO 'javapro'@'localhost';
+
+GRANT INSERT (token_hash, user_id, expires_at), DELETE
+ON `javapro_inventory`.`sessions` TO 'javapro'@'localhost';
+```
+
+Create the initial account from the repository root in PowerShell. Enter a password of 12 to 128 characters at the masked prompt.
 
 ```powershell
 $env:ADMIN_USERNAME = 'admin'
@@ -79,18 +84,26 @@ try {
 }
 ```
 
-The command checks the selected database, hashes the password and creates one active administrator. An existing username is rejected with its account intact. Remove any stale `ADMIN_PASSWORD` line from your local `.env` after bootstrapping.
+The command verifies the selected schema, then hashes the password and creates the initial active administrator. It rejects an existing username and refuses a second bootstrap when an active administrator already exists. Remove any stale `ADMIN_PASSWORD` line from your local `.env` after bootstrapping.
 
-### Resume integrated development
+For an existing administrator whose stored hash has an incompatible format, use the [masked recovery and live verification procedure](docs/stage-4-2-authentication-report.txt). It targets the account by both ID and username.
+
+### Launch the integrated interface
 
 ```powershell
 Set-Location 'C:\Users\Windows\Desktop\Javapro_website'
 npm.cmd run dev:full
 ```
 
-Stop the prototype before starting integrated mode on the same port. `dev:full` selects integrated mode, starts Vite and Express, and opens the existing sign-in flow at [http://localhost:5173/](http://localhost:5173/). Vite proxies `/api` to Express on port 3001, and Ctrl+C stops both processes. Start Express separately with `npm.cmd run dev:backend` if needed. To run the integrated Vite frontend separately, set `$env:VITE_APP_MODE = 'integrated'` in that terminal before `npm.cmd run dev:frontend`. Clear the shell setting with `Remove-Item Env:VITE_APP_MODE` to return to the default, or explicitly select `prototype`. `npm.cmd run build` defaults to the integrated production build.
+The default development command and `dev:full` both start the live workspace. Vite proxies `/api` to Express on port 3001, and Ctrl+C stops both processes. Use `npm.cmd run dev:frontend` only when Express is already running. Use `npm.cmd run build` for the production frontend.
 
-`/api/health/live` checks the HTTP process. `/api/health/ready` through Vite or Express checks the MySQL connection and inventory schema. A database or schema problem returns HTTP 503 with diagnostic details in the backend terminal.
+Database or schema problems return HTTP 503. The backend terminal provides more specific diagnostics.
+
+### Product Master, categories, and storage locations
+
+Signed-in users can open Product Master and Product Search. Administrators can create products, edit specifications, and activate or deactivate catalogue entries. Categories and storage locations use soft status changes that retain existing product relationships. A default storage location is optional. Product Master accepts metadata fields. Stock quantity changes belong to the stock posting workflows.
+
+`npm.cmd run db:catalogue:verify` compares the authenticated catalogue API and browser with the live imported rows. Use the masked password procedure in the [Stage 4.3 catalogue report](docs/stage-4-3-catalog-report.txt).
 
 | Symptom | What to check |
 | --- | --- |
@@ -99,28 +112,16 @@ Stop the prototype before starting integrated mode on the same port. `dev:full` 
 | `ENOENT` | Check the configured public key or CA path. Relative paths start at the repository root. |
 | `Access is denied` reading a key | Use the one-time elevated public key copy or the trusted Workbench export. |
 | `Access denied for user` | Verify the dedicated account, its host entry, private password and schema grants in Workbench. If the server keys rotated, refresh the trusted public key. |
-| `Unknown database` | Confirm `DB_NAME=javapro` matches the existing Workbench schema. Create it only for a new installation. |
-| Table does not exist | Run `npm.cmd run db:check` and review the migration diagnostics. |
+| `Unknown database` | Confirm `DB_NAME=javapro_inventory` matches the existing Workbench schema. |
+| Table does not exist | Run `npm.cmd run db:check` and review the schema-contract diagnostic. |
 | `Use a password with 12 to 128 characters` | Re-run the masked administrator setup with a compliant password. |
 
-## Excel cutover
+## Current workflow availability
 
-1. Create categories and locations and choose the cutover date. Decide which stock activity is already represented in the opening snapshot.
-2. In **Excel Import**, download the **Products** template, map the source workbook columns to it, and keep SKUs as text. Preview, correct flagged rows, then confirm. Imports insert new products and flag existing SKUs. Dimensions use millimetres and stock uses whole pieces.
-3. Download the **Opening Stock** template. Enter the product SKU, location, and opening quantity for each balance. Select the cutover date, preview the workbook and confirm. This posts one movement for the batch and requires the affected product/location pairs to have no prior movements. Individual opening entries are available on the **Opening Stock** page.
-4. Verify counts by SKU and location in **Reports → Stock reconciliation** before operators start posting live receipts and issues. Retain the approved source workbook and reconcile totals against it. Historical Excel transactions that predate and are included in the chosen snapshot remain in the workbook archive.
-
-The template supports up to 2,000 rows per workbook. The application stages valid data on the server and confirms all rows together. An identical committed workbook and cutover date cannot post twice. Actual JAVAPRO workbook mappings and cutover totals need verification against the original files.
-
-## Posting rules
-
-- Opening Stock and reversals require an administrator. Inventory staff can post Stock In and Stock Out.
-- Each posted movement has an actor, a timestamp, a type and one or more signed quantity lines. An administrator can reverse a posting once with a reason. A reversal that would make any balance negative is rejected.
-- A posting updates the ledger and balance together. Whole requests fail when any line is short. Using the same request ID and payload returns the original posting.
-- Reorder levels apply to the product total across locations. A zero balance displays **Out of Stock**. A positive balance at or below its configured threshold displays **Low Stock**. Archived products remain visible in history.
+Dashboard counts and charts use verified API data. Inventory shows recorded balance rows only. The Reports page shows stock reconciliation and can export it as CSV when there are results. Reorder metrics, intake and issue posting, reversals, transfers, adjustments, disposal, returns, remnants, notifications, customers, Excel imports, and workbook report export remain pending. See the [Stage 4.3.1 transition report](docs/stage-4-3-1-live-data-transition-report.txt).
 
 ## Verification and deployment
 
-`npm test` runs the validation and Excel parser tests. To run the MySQL integration and responsive browser tests, start a disposable instance with migrated tables, set `INVENTORY_TEST_URL` and the test administrator environment variables, then run `npm test` and `npm run test:e2e`. Install a matching Chromium build with `npx playwright install chromium` if needed. These tests create synthetic records.
+`npm.cmd test` runs backend validation, authentication, catalogue and inventory-read tests. The older write-capable integration test requires a separate legacy harness and must never be targeted at the live database. Frontend checks use `npm.cmd run lint`, `npm.cmd run build` and the integrated Playwright suites. Run `npm.cmd run db:transition:verify` with the masked password procedure in the transition report for live browser and catalogue verification.
 
-The Dockerfile builds the UI and packages the Express server. For live use, connect it to the provisioned MySQL database, run the migrations, set `COOKIE_SECURE=true`, and serve through HTTPS. Set `TRUST_PROXY=true` only when exactly one trusted proxy connects to the app. Use `/api/health/ready` as a readiness check. Before cutover, verify the real workbook, practice restoring a database backup, and confirm administrator and staff sign-in on the deployment host.
+The Dockerfile builds the frontend and packages Express. The server requires `DB_NAME=javapro_inventory` and checks the provisioned schema without applying migrations. For HTTPS deployments, set `COOKIE_SECURE=true`. Keep the operational readiness endpoint at HTTP 503 until the gated workflows are integrated.

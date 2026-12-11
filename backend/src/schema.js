@@ -1,3 +1,8 @@
+import { readFile } from 'node:fs/promises';
+
+export const consolidatedDatabase = 'javapro_inventory';
+const contractFile = new URL('../../database/schema/javapro_inventory.sql', import.meta.url);
+
 const columns = {
   users: 'id username password_hash role active created_at',
   sessions: 'token_hash user_id expires_at',
@@ -83,4 +88,42 @@ export async function verifyInventorySchema(connection) {
   verifyBaseSchema(tables);
   if (openingSchemaState(tables) !== 'current') throw schemaError('Migration 002_opening_import.sql is pending. Run npm run db:migrate.');
   return [...tables.keys()].sort();
+}
+
+function normalizedDDL(text) {
+  return text.trim().replaceAll('\r\n', '\n').replace(/;$/, '').replace(/^(\) ENGINE=\w+) AUTO_INCREMENT=\d+(?= )/m, '$1');
+}
+
+export async function verifyConsolidatedSchema(connection) {
+  const baseline = await readFile(contractFile, 'utf8');
+  const definitions = new Map(baseline.trim().split(/\r?\n\r?\n/).map(statement => {
+    const ddl = normalizedDDL(statement);
+    const name = /^CREATE TABLE `([a-z_]+)`/.exec(ddl)?.[1];
+    if (!name) throw schemaError('Invalid consolidated schema contract file.');
+    return [name, ddl];
+  }));
+  if (definitions.size !== 21) throw schemaError('Expected 21 distinct tables in the consolidated schema contract.');
+
+  const [[database]] = await connection.execute('SELECT DEFAULT_CHARACTER_SET_NAME AS charset, DEFAULT_COLLATION_NAME AS collation ' +
+    'FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?', [consolidatedDatabase]);
+  if (database?.charset !== 'utf8mb4' || database.collation !== 'utf8mb4_unicode_ci') {
+    throw schemaError('The consolidated database must use utf8mb4 and utf8mb4_unicode_ci by default.');
+  }
+  const [rows] = await connection.execute('SELECT TABLE_NAME AS name FROM information_schema.TABLES ' +
+    "WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'BASE TABLE' ORDER BY TABLE_NAME", [consolidatedDatabase]);
+  const actual = new Set(rows.map(row => row.name));
+  const missing = [...definitions.keys()].filter(name => !actual.has(name));
+  const extra = [...actual].filter(name => !definitions.has(name));
+  const issues = [];
+  if (missing.length) issues.push('missing tables ' + missing.join(', '));
+  if (extra.length) issues.push('unexpected tables ' + extra.join(', '));
+  const changed = [];
+  for (const [name, expected] of definitions) {
+    if (!actual.has(name)) continue;
+    const [[row]] = await connection.query('SHOW CREATE TABLE ??.??', [consolidatedDatabase, name]);
+    if (normalizedDDL(row['Create Table']) !== expected) changed.push(name);
+  }
+  if (changed.length) issues.push('definition differences in ' + changed.join(', '));
+  if (issues.length) throw schemaError('Consolidated schema mismatch: ' + issues.join('; ') + '. Compare with database/schema/javapro_inventory.sql.');
+  return [...definitions.keys()];
 }

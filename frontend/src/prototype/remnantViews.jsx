@@ -10,18 +10,12 @@ import { CustomerReference } from './CustomerReference.jsx';
 import { useDraftState, writeDraft } from './drafts.js';
 import { quantityLabel, tx } from './transactionLabels.js';
 import { MovementQuantity, eventQuantity, eventStock, provided } from './transactionPresentation.jsx';
+import { MaterialPreview } from '../MaterialPreview.jsx';
+
+export { MaterialPreview };
 
 export const formOptions = Object.entries(materialForms).map(([id,value]) => ({ id, name: value.name }));
 export const conditionOptions = conditions.map(name => ({ id: name, name }));
-
-export function MaterialPreview({ length, width, planar, irregular }) {
-  if (Number(length) <= 0 || (planar && Number(width) <= 0)) return null;
-  return <figure className="material-preview">
-    <div aria-hidden="true" className={'dimension-preview ' + (irregular ? 'irregular' : '')}
-      style={{ aspectRatio: planar ? Math.max(0.7, Math.min(5, Number(length) / Number(width))) : 6 }} />
-    <figcaption>{length} mm{planar ? ' × ' + width + ' mm' : ''} · Illustrative dimensions</figcaption>
-  </figure>;
-}
 
 export function EventsTable({ events, label = 'Material events' }) {
   const issued = events.length > 0 && events.every(row => row.kind === 'remnant-out');

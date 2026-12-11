@@ -1,0 +1,56 @@
+JAVAPRO INVENTORY — STAGE 4.2 AUTHENTICATION
+Status: Administrator authentication and account controls verified live on 11 December 2026. Stage 4.3 awaits approval.
+
+Implementation
+
+The existing Express login, logout, session, password change and Users routes now serve the consolidated javapro_inventory users and sessions tables. Sign-in and current-session responses include the authenticated display name and supported local avatar path. The integrated React workspace uses that identity in the profile menu and Settings. Its inventory routes display the pending-integration state while the related API routes remain gated. Login uses the database-health endpoint to confirm database availability. Operational readiness continues to report inventory integration as pending.
+
+Security and account setup
+
+The existing password policy of 12–128 characters, salted scrypt password hashes, SHA-256 session token digests, strict HttpOnly cookies, eight-hour expiry and sign-in rate limit are retained. Invalid stored hashes produce the same login failure as invalid credentials. Deactivating a user revokes their sessions. A password change revokes the other sessions and preserves the current one. Users cannot deactivate themselves. The consolidated account update locks the acting and target accounts before applying a status change.
+
+The initial-admin command is for an empty setup. The recovery command is for an existing active administrator with an incompatible hash. It requires both the explicit user ID and username, only targets javapro_inventory, and resets the password and revokes the target's previous sessions in one transaction. It refuses to overwrite a hash whose format is already compatible. Recovery makes no account status or role changes.
+
+Live status at verification
+
+The application account connects to MySQL Community Server 26.10.0 and selects javapro_inventory with a UTC session. The database contains the expected active administrator ID 1, username admin, display name Administrator and role admin. The original hash format was incompatible. After the user performed the private recovery, a read-only recheck confirmed the compatible format of a 32-character hexadecimal salt, colon and 128-character hexadecimal scrypt digest. The query returned a boolean and did not return the password hash.
+
+Read-only EXPLAIN verified the permissions for the expected users insert, users update, users locking read, sessions insert and sessions delete operations. No additional MySQL grants are required for Stage 4.2.
+
+Private recovery and live verification from the project root in PowerShell
+
+  $env:ADMIN_USER_ID = '1'
+  $env:ADMIN_USERNAME = 'admin'
+  $inventoryAdminInput = Read-Host 'New JAVAPRO administrator password' -AsSecureString
+  try {
+      $env:ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $inventoryAdminInput).Password
+      npm.cmd run db:admin:recover
+      if ($LASTEXITCODE -eq 0) { npm.cmd run db:auth:verify }
+  } finally {
+      Remove-Item Env:ADMIN_PASSWORD -ErrorAction SilentlyContinue
+      Remove-Variable inventoryAdminInput -ErrorAction SilentlyContinue
+  }
+
+The live verifier uses the integrated frontend build. It starts its own loopback backend and Chromium context, checks the signed-in account and sessions, and writes only pass/fail results to the ignored test-results/stage-4-2-live-auth.json file. It removes the individual session rows it generated, including the explicitly expired session. If recovery already ran successfully, use npm.cmd run db:auth:verify alone with the new password entered through the same masked prompt.
+
+For manual verification, start the integrated application with npm.cmd run dev:full and sign in with the password entered privately. Reload to verify session persistence. Open Settings and Users, then log out through the account dropdown and confirm that the sign-in screen returns.
+
+Tests and results
+
+- Read-only MySQL queries verified the database, the active administrator, the incompatible hash format and the account and session permissions.
+- Live HTTP smoke checks returned 200 for database health, 503 for operational readiness and inventory, and 401 for unauthenticated account routes and unknown-account sign-in. The rejected login did not issue a session cookie or write a session.
+- Live Chromium checks verified that a protected Settings link opens Sign in, shows the loading state during the real session request, and displays the backend's incorrect-password response inline. A separate loopback backend with an unavailable database produced a generic error and a Retry button.
+- The corrected private verifier passed all 16 live checks. It verified administrator login in Chromium with the recovered password, creation of the digest-backed HttpOnly SameSite Strict session in MySQL, persistence after refresh, and the authenticated display name and role in the profile menu. It confirmed that the authenticated session and Users responses contain no password or token fields, that the sole administrator receives HTTP 409 when attempting self-deactivation, and that profile logout clears the cookie, removes the session, and makes replay return HTTP 401. Its explicitly expired session also returned HTTP 401 while its row was still present.
+- The first verifier run stopped after successful login and refresh because the browser context lacked a base URL for follow-up requests. The rerun used the corrected verifier and completed successfully. Afterward, a separate read-only query confirmed that the administrator remained active and there were zero remaining session rows.
+- An independent live HTTP check returned 401 for an explicitly expired session while its row still existed. The check deleted only the expired row it created. The local HTTP environment uses COOKIE_SECURE=false. The verified cookie still had HttpOnly and SameSite Strict. HTTPS deployments should set COOKIE_SECURE=true.
+- npm.cmd test passed eight backend tests. The authentication tests use mocked database calls for successful sign-in, safe account serialization, hashed session persistence, expiry handling, logout, role checks and password rotation. The existing write-capable MySQL integration test was skipped.
+- Three integrated Playwright account tests passed across desktop, tablet and mobile. The tests used mocked account API responses and verified profile identity, refresh, Settings, logout and accessibility.
+- Twenty frontend unit and service tests and 18 Playwright prototype tests passed. The prototype suite intentionally skipped 30 viewport variants. Frontend lint and the integrated and prototype builds passed. The prototype build still reports the existing lazy Excel export size warning.
+
+Files
+
+Stage 4.2 integration updated .env.example, README.md, backend/src/auth.js, backend/src/db.js, backend/src/server.js, backend/src/setup.js, frontend/src/App.jsx, frontend/src/api.js, frontend/src/operations.jsx and frontend/src/styles.css, and created backend/test/auth.test.js and frontend/test/account.spec.js. The live verification follow-up added scripts/verify-live-auth.js and updated both package scripts and backend/src/setup.js for recovery. The agent did not alter either schema, grant privileges, insert an account or modify inventory records.
+
+Next stage
+
+All live checks in the administrator verification passed. The live database contains only the administrator and has no inactive or staff accounts. Sign-in for those roles and activation or deactivation of a second account were excluded from live testing. Password recovery was exercised live. The Settings password-change path and the authenticated staff authorization guard were tested with mocked database calls. Product Master, category and location integration is Stage 4.3 and requires approval.

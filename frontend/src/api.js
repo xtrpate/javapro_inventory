@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 
 export async function api(path, { body, headers, ...options } = {}) {
   const raw = body instanceof Blob;
-  const isStartupRequest = path === '/session' || path === '/health/ready';
+  const isStartupRequest = path === '/session' || path === '/health/ready' || path === '/health/database';
   const signal = isStartupRequest
     ? AbortSignal.any([AbortSignal.timeout(10000), ...(options.signal ? [options.signal] : [])])
     : options.signal;

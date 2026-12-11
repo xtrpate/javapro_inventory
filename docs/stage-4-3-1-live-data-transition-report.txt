@@ -1,0 +1,91 @@
+JAVAPRO INVENTORY — STAGE 4.3.1 LIVE DATA TRANSITION
+Status: Complete. Stage 4.4 awaits approval.
+
+Startup and data flow
+
+The application has one startup path. npm.cmd run dev starts Vite with the API proxy and Express with the existing javapro_inventory credentials. The production build serves the same React app. Express refuses to start against a different schema. React retrieves business records through the authenticated Express API, which reads MySQL. The browser stores only the sidebar width preference. The active session uses an HttpOnly cookie and a MySQL session digest.
+
+Prototype dependency audit
+
+The previous frontend/src/main.jsx loaded both App and prototype/Prototype.jsx. Vite, the development launcher and the example environment supported the VITE_APP_MODE switch. The prototype graph contained the following sources and consumers.
+
+- fixtures.js held example products, categories, locations, opening quantities, stock movements and mock accounts. service.js and components.jsx restored them from LocalStorage or supplied them from memory when storage was unavailable. drafts.js also used browser storage.
+- catalogue.jsx, movements.jsx, materialReturns.jsx, remnantViews.jsx, materialLedger.js and the issued-piece selector handled prototype inventory, stock transactions, returns and remnants. CustomerReference.jsx supplied a predefined customer option list.
+- dashboard.jsx and dashboardData.js derived and displayed statistics from the prototype state. NotificationPanel.jsx and stockAlerts.js used its local alerts. summary.jsx and reportWorkbook.js used browser-held records for reports and workbook exports.
+- prototype/operations.jsx supplied sample import preview rows, placeholder account settings and a reset action. PrototypeAccount.jsx and Prototype.jsx connected the mock account to the sidebar and header. The old browser test runner explicitly started the prototype mode.
+- The backend audit found no automatic fixture seeding in application startup. Standalone migration and test code remains separate. The previous Express route file contained a separate legacy operational branch. That branch is now detached from the running server.
+
+Disconnected or reused
+
+Removed the runtime mode selection, prototype build command and dedicated prototype browser runner. The historical prototype source and isolated test fixtures remain in the repository for reference and regression tests. None is imported by the live runtime. AccountProfile and MaterialPreview are now shared, data-free UI components. Their live styles preserve the profile, material illustrations, navigation, responsive layout and header controls. Navigation retains access to unfinished workflows with explicit status and disabled actions. No saved browser inventory was cleared or imported.
+
+Live record counts
+
+- MySQL contains 366 products, one category, zero locations and one active administrator.
+- There are zero stock balances, stock movements, movement lines, issued units, material returns and return lines.
+- There are zero remnants, geometries, material events, import batches/rows, alerts, alert read records and audit events. There are no migration registrations or reference sequence rows. Sessions are operational records and the verification removes its own sessions.
+- The full product-row fingerprint matches the Stage 4.3 baseline. Existing IDs, names, SKUs, categories, material values and status were preserved. No inventory or customer rows were added or changed. No schema, migration or grant changes were made.
+
+Feature-by-feature status
+
+Feature | Data source | Live integration status | Read availability | Write availability | Remaining work
+Dashboard | products, recorded stock_balances and stock_movements | Verified | Product count, quantities grouped by unit, activity and recent movements | None | Reorder, out-of-stock, remnant and unread metrics await their workflow integration
+Product Master | products, categories and locations | Verified | Paged list, filters and detail | Administrator catalogue edits, creation and activation | Quantity per box requires an approved schema field
+Product Search | products and catalogue lookups | Verified | Separate search page and product detail | Product Master actions for authorized administrators | Structured sizes are absent from the imported rows
+Categories | categories | Verified | Directory | Administrator creation, rename and status | No deletion workflow
+Storage Locations | locations | Verified | Directory shows the live empty state | Administrator creation, rename and status | No locations are currently registered
+Main Inventory | stock_balances joined to products and locations | Verified | Recorded rows, product search and location filter | Gated | Stock posting and opening balances
+Opening Stock | Pending backend workflow | Pending | Disabled posting form | Gated | Opening stock posting
+Stock In and Stock Out | Pending backend workflows | Pending | Disabled posting forms | Gated | Transaction posting and review
+Storage Transfers | Pending backend workflow | Pending | Disabled transfer form | Gated | Transfer posting
+Stock Adjustments | Pending backend workflow | Pending | Disabled adjustment form | Gated | Adjustment rules and posting
+Material Disposal | Pending backend workflow | Pending | Disabled disposal form | Gated | Disposal ledger posting
+Movements | stock_movements and stock_movement_lines | Verified | History and recorded movement lines | Gated | Posting and reversals
+Material Returns | Pending return API | Pending | Disabled return form | Gated | Return posting and allowance calculations
+Remnant Inventory | Pending remnant API | Pending | Page and disabled release action | Gated | Remnant availability and release
+Excel Import | Pending import API | Pending | Disabled file picker and preview action | Gated | Live workbook staging, preview and posting
+Reports | stock_balances and stock_movement_lines | Verified for reconciliation | Stock reconciliation and CSV when rows exist | Read-only export | Other reports and workbook exports
+Notifications | Pending alerts API | Pending | Header bell and status page | Gated | Active and unread alert counts and actions
+Customers | No approved customer table | Pending | Status page | Gated | Approved customer data structure and API
+Login and logout | users and sessions | Verified | Session, authenticated name and role | Session creation and revocation | Staff/inactive cases require authorized real accounts
+Users | users and sessions | Verified for the existing administrator | Administrator-only list | Authorized account creation and status changes | Live tests did not create staff or inactive fixture accounts
+Settings | Authenticated identity from users | Available | Account identity and password form | Password change | No inventory configuration is sourced from this page
+
+States and catalogue verification
+
+API-backed pages show loading, then a result, an empty state or an error with retry. A successful empty stock query does not produce one zero-quantity row per product. Unavailable metrics display Integration pending. An anonymous or expired session returns to sign-in, and catalogue and inventory read endpoints require authentication. The isolated database-down check displayed the backend error and Retry. It did not show old browser records or a dashboard populated with substitute data.
+
+Stage 4.3's contradictory result came from a successful array comparison followed by a browser locator timeout reported under the previous check's label. The corrected verifier ran again in Stage 4.3.1. MySQL and the authenticated API each returned 366 records across 15 pages, with 25 rows each on the first 14 pages and 16 on the last. Every ID, exact SKU and complete name matched. There were zero missing or duplicate IDs and zero changed SKUs or names. Product Master, Product Search and the editor rendered against the live APIs. The audit verifies what exists in MySQL and what the API renders. The original 366-row source manifest was not available, so import provenance remains unverified.
+
+Verification results
+
+- npm.cmd run db:check passed against all 21 live table definitions. The authenticated transition verifier passed 30 checks, including real login, page refresh, catalogue pagination, dashboard totals, live empty states, disabled stock posting, logout and expiry. Evidence is stored in the ignored test-results/stage-4-3-1-live-transition.json file.
+- npm.cmd test passed 12 backend tests. The optional legacy write-capable integration test was skipped to protect existing data. Twenty retained frontend unit tests passed separately.
+- Seven integrated Playwright regression tests passed across desktop, tablet and mobile. They used isolated mocked API responses to check frontend states, account controls and catalogue forms. Two desktop-only editor variants were skipped by design. The separate live verifier above used MySQL.
+- Verified the existing Vite process serves the live entry point and proxies to MySQL health. Unauthenticated stock reads returned 401. Unsupported posting, reverse, return and import calls returned 503. The server rejected startup against the previous schema.
+- A second development startup encountered occupied ports 3001 and 5173. The running services were left in place. The server now avoids emitting its startup success signal when Express reports a bind error.
+- npm.cmd run lint, npm.cmd run build, Node verifier syntax checks and git diff --check passed. An in-memory Vite production build enumerated bundled module IDs and confirmed no prototype or test modules were included. It also found no retired storage key, sample account, sample transaction, sample SKU or mode-switch marker in the bundle.
+
+Modified files
+
+- Startup and configuration: .env.example, package.json, scripts/dev.js, frontend/vite.config.js and frontend/src/main.jsx. Removed playwright.prototype.config.js.
+- Live backend: backend/src/server.js, backend/src/auth.js and new backend/src/inventory-read.js.
+- Live interface: frontend/src/App.jsx, Workspace.jsx, overview.jsx, catalogue.jsx, operations.jsx, AccountProfile.jsx, MaterialPreview.jsx, PendingWorkflow.jsx and workspace-features.css. The archived profile and remnant modules re-export the shared components for history.
+- Verification and documentation: backend/test/auth.test.js, new backend/test/inventory-read.test.js, frontend/test/account.spec.js, frontend/test/workspace.spec.js, new frontend/test/live-data-transition.spec.js, scripts/verify-live-auth.js, README.md and this report.
+
+Manual verification on Windows
+
+Run npm.cmd run dev from the repository root, then open http://localhost:5173/ and sign in. Dashboard should show 366 registered products, no recorded available balances, zero posted movements, and labelled pending metrics. Main Inventory, Movements and Reports should each show an empty result. In Stock In, Review posting should be disabled. Use the account dropdown to log out and verify that revisiting a protected route displays sign-in.
+
+To rerun the live checks privately, build the UI with npm.cmd run build, then execute this in PowerShell:
+
+  $env:ADMIN_USER_ID = '1'
+  $env:ADMIN_USERNAME = 'admin'
+  $javaproPassword = Read-Host 'Current administrator password' -AsSecureString
+  try {
+      $env:ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $javaproPassword).Password
+      npm.cmd run db:transition:verify
+  } finally {
+      Remove-Item Env:ADMIN_PASSWORD -ErrorAction SilentlyContinue
+      Remove-Variable javaproPassword -ErrorAction SilentlyContinue
+  }

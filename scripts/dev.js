@@ -5,8 +5,6 @@ import { createInterface, emitKeypressEvents } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createLogger, createServer } from 'vite';
 
-process.env.VITE_APP_MODE = 'integrated';
-
 const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const backendSource = new URL('../backend/src/', import.meta.url);
 let backend;

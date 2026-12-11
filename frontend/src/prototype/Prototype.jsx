@@ -1,7 +1,7 @@
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Workspace } from '../Workspace.jsx';
 import { Page } from '../ui.jsx';
-import { DemoProvider } from './components.jsx';
+import { DemoProvider, useDemo } from './components.jsx';
 import { Products, ProductDetails } from './catalogue.jsx';
 import { Directory } from './directories.jsx';
 import { History, Posting } from './movements.jsx';
@@ -11,6 +11,8 @@ import { RemnantInventory } from './remnantViews.jsx';
 import { Dashboard } from './dashboard.jsx';
 import { Reports } from './summary.jsx';
 import { demoAdmin } from './fixtures.js';
+import { PrototypeAccount } from './PrototypeAccount.jsx';
+import { NotificationHistory } from './NotificationPanel.jsx';
 import './prototype.css';
 
 function LegacyInventoryRoute() {
@@ -18,9 +20,16 @@ function LegacyInventoryRoute() {
   return <Navigate to={'/inventory' + search} replace />;
 }
 
+function PrototypeWorkspace() {
+  const { data } = useDemo();
+  const { key } = useLocation();
+  const user = data.users.find(row => row.id === demoAdmin.id) ?? demoAdmin;
+  return <Workspace prototype user={user} account={<PrototypeAccount key={key} user={user} />} />;
+}
+
 export function Prototype() {
   return <DemoProvider><Routes>
-    <Route element={<Workspace prototype user={demoAdmin} account={<Link className="demo-mode" to="/settings" title="Demo changes are stored in this browser">Demo mode</Link>} />}>
+    <Route element={<PrototypeWorkspace />}>
       <Route index element={<Dashboard />} />
       <Route path="/products" element={<Products key="master" />} />
       <Route path="/products/:id" element={<ProductDetails />} />
@@ -39,6 +48,7 @@ export function Prototype() {
       <Route path="/reports" element={<Reports />} />
       <Route path="/users" element={<Directory key="users" kind="users" />} />
       <Route path="/settings" element={<Settings />} />
+      <Route path="/notifications" element={<NotificationHistory />} />
       <Route path="*" element={<Page title="Page not found"><div className="panel"><Link to="/">Go to Dashboard</Link></div></Page>} />
     </Route>
   </Routes></DemoProvider>;

@@ -1,0 +1,51 @@
+JAVAPRO INVENTORY — STAGE 4.3 CATALOGUE INTEGRATION
+Status: Catalogue integration and live application verification passed. Original source import completeness remains unverified. Stage 4.4 awaits approval.
+
+Implemented scope
+
+The integrated application now serves Product Master, Product Search, Categories and Storage Locations from javapro_inventory. Signed-in users can browse and search. Product, category and location writes require an authenticated administrator. Product Search remains a separate page. Product listing includes category, default location and status filters, and searches SKU, product name, grade, material form, dimensions and related catalogue text. Product detail shows the actual catalogue fields and existing stock balances read-only.
+
+Product edits support SKU, name, category, optional default location, material form, grade, stock unit, remnant tracking, reorder level, description, machinery and unit cost. Form-specific inputs map wall thickness and angle second leg to their physical columns. Validation preserves decimal precision and rejects invalid cross-sections and non-catalogue quantity fields. A product with movement history cannot change its stock unit. Dimension illustrations reuse the existing preview when the form and dimensions are available. Users can activate or deactivate a product directly. Categories and locations support create, rename, activate and deactivate while retaining their IDs and historical links. There are no delete routes in this scope.
+
+Database checks and preservation
+
+- The existing MySQL application account connects to javapro_inventory. EXPLAIN confirmed the column-scoped INSERT and UPDATE privileges for products, categories and locations without creating records.
+- The database contains 366 active products with 366 distinct IDs, 366 distinct nonblank SKUs and 366 nonblank names, one category and zero storage locations. There are 362 distinct names by normalized comparison, so identity was checked by product ID and exact SKU as well as name. No product name or SKU is at its column length limit. The live products have no structured dimensions or material forms. No classifications, sizes or names were inferred or changed.
+- The corrected private verifier passed all 24 checks. MySQL and the authenticated API each returned 366 products across 15 pages. Pages 1–14 contained 25 products each, and page 15 contained 16. The verifier compared each product's ID, exact SKU and complete name in order. It found zero missing IDs, zero repeated IDs and zero changed SKUs or names. Product Master, a live product detail, separate Product Search, the metadata editor, Categories and Locations all rendered against the real backend.
+- The full-row product fingerprint matched before and after live probes. Stock balances and movements remained at zero. No test products or locations were inserted, and no catalogue changes were committed.
+- In rollback-only live transactions, representative product and category status changes took effect then reverted. MySQL rejected attempts to insert the SKU and category name of existing rows as duplicates. Successful creates, edits and both status transitions were exercised in automated tests with mocked data. Live creation and location status changes would require an approved real entry or a disposable environment. No storage location exists to use for a rollback-only row update.
+
+Import completeness and source evidence
+
+The observed count proves the live database contains 366 records and can be reconciled with the authenticated API. It does not identify which external source rows those records were intended to represent. Inventory Management System.xlsx has 58 named rows in Product Master, and INVENTORY SYSTEM 2024.xlsm has 91 named rows in PRODUCT MASTER. Neither sheet matches the live catalogue by normalized name and SKU pair. The consolidated import_batches table has no rows. An approved source workbook, export, or manifest for the intended 366 entries is needed to certify the original import, including whether a value was truncated before it reached MySQL. No workbook was imported during the audit.
+
+Why the first verification reported both PASS and FAIL
+
+The comparison of live IDs, SKUs and names completed and was recorded as PASS. The next Playwright check waited for a table with the accessible name Products. The UI gives that name to the surrounding region and leaves the nested table unnamed, so the browser check timed out. The verifier still held the most recent successful check label and attributed the unrelated timeout to it. No duplicate comparison ran. The verifier now scopes the table locator to the correctly named region, gives the browser its own check label, clears completed step labels, and validates every page number and size before comparing records. The editor controls also have explicit accessible select labels for reliable keyboard and test navigation. Browser test artifacts now go under test-results/e2e, so cleaning generated Playwright results preserves the separate verification JSON in test-results.
+
+Schema and integration limitations
+
+The approved schema has no quantity_per_box field. The live editor supports Pieces, Lengths, Sheets and Plates. Boxes with per-box quantities require an approved representation before they can be saved. Existing material diagrams can be produced from dimensions, while uploaded product image storage would require a separate approved design. No schema alteration or migration was executed. Stock posting, balances management, ledger writes, reports, remnant workflows and imports are still gated in the integrated API. Stage 4.4 requires approval.
+
+Verification commands
+
+- npm.cmd run db:check passed for all 21 live table definitions.
+- npm.cmd test passed 11 backend checks, including catalogue validation and mocked access and write tests. The existing write-capable MySQL integration suite requires a disposable database and was skipped.
+- Four integrated browser tests passed with mocked account or catalogue responses. Two catalogue editor variants were intentionally skipped on tablet/mobile. The real localhost API smoke tests confirmed account responses and the remaining stock workflow gate.
+- npm.cmd run lint, npm.cmd run build and npm.cmd run build:prototype passed. The prototype build reports the existing lazy Excel export size warning.
+- Run npm.cmd run db:catalogue:verify through the masked block below to verify the authenticated live API and browser. It creates no catalogue records. Its only generated session rows are removed, and it writes a non-secret report to test-results/stage-4-3-live-catalogue.json.
+
+  $env:ADMIN_USER_ID = '1'
+  $env:ADMIN_USERNAME = 'admin'
+  $javaproPassword = Read-Host 'Current administrator password' -AsSecureString
+  try {
+      $env:ADMIN_PASSWORD = [System.Net.NetworkCredential]::new('', $javaproPassword).Password
+      npm.cmd run db:catalogue:verify
+  } finally {
+      Remove-Item Env:ADMIN_PASSWORD -ErrorAction SilentlyContinue
+      Remove-Variable javaproPassword -ErrorAction SilentlyContinue
+  }
+
+Files
+
+Created backend/src/catalogue.js, backend/test/catalogue.test.js, frontend/test/catalogue.spec.js and this report. Updated backend/src/server.js, backend/src/validation.js, frontend/src/App.jsx, frontend/src/catalogue.jsx, frontend/src/operations.jsx, scripts/verify-live-auth.js, playwright.config.js, package.json and README.md. No database definitions, migration records, credentials or existing inventory rows were edited.
