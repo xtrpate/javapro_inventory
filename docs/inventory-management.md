@@ -17,10 +17,18 @@ Main Inventory is at `/inventory`. The former `/stock` address redirects there a
 | Receipt type | Use | Validation |
 |---|---|---|
 | Initial Inventory | Record the first physical count at a product and location | Each pair must have no earlier ledger entries, even if its current balance is zero |
-| New Delivery | Receive a delivery | Default choice, adds whole pieces at the selected location |
+| New Delivery | Receive a delivery | Default choice, adds whole stock units at the selected location |
 | Other Receipt | Record another approved receipt | Requires remarks explaining its source |
 
 Create one line per product and location. The form shows current and projected quantities. Review the whole posting before confirming. Any invalid line rejects the transaction. Record previously issued material using **Material Returns** so the receipt can be validated against the source piece.
+
+In **Product Master → Add product**, select a searchable **Unit** and enter an optional starting **Quantity**. A positive quantity posts Initial Inventory at the selected location. For **Boxes**, enter **Quantity per box** as well. For example, 3 boxes × 100 pieces produces 3 boxes in stock and shows 300 pieces in product details. Once a movement exists, the product’s unit and box size are fixed and later quantity changes go through Stock In or Stock Out.
+
+The **Stock In** and **Stock Out** product dropdowns search by SKU or product name. Stock In puts the newest active products first. Selecting a product fills in its active default storage location and shows its unit, reorder level, specifications, and stock balance. Enter the quantity actually being received or issued. In both Stock Out modes, **External reference** suggests customers from the 2026 Javapro Machinery Works company profile’s **List of Major Customers** on printed pages 7–10. The field also accepts a custom reference.
+
+### Drafts
+
+Prototype forms and filters retain their edits during navigation and reload in the same browser tab. Full-sized Stock In, full-sized Stock Out, and remnant Stock Out each keep a separate draft. Use **Discard draft** to clear a stock form. A successful posting clears its draft automatically. After reloading a draft, review it again before confirming. Excel Import remembers the filename and the simulated preview. Drafts are scoped to the browser tab and site origin.
 
 ```mermaid
 flowchart TD

@@ -1,0 +1,76 @@
+JAVAPRO INVENTORY
+Interactive inventory and success dialogs
+
+MAIN INVENTORY
+
+Products opens Product Master. Full-Sized Stock selects available full-sized rows.
+Available Remnants selects available individual remnant rows. Low Stock and Out of Stock
+use the existing aggregate full-sized balance and reorder level for each active product.
+Their cards count unique products and the table displays rows by storage location.
+
+The cards always show overall counts. Card clicks reuse the current table filters,
+preserve compatible search and material filters, replace the availability filter, and
+reset pagination. Selecting the active card again or choosing Clear Filter clears the
+inventory view filter. Manual tab and availability changes update the active card.
+
+ADD STOCK
+
+The Actions column shows Add Stock for active full-sized products, including zero-stock
+products. It opens the existing Stock In form with the selected product and location.
+The form uses the normal date and next reference and leaves quantity blank. A receipt
+started from this action has its own draft. Invalid or inactive linked records require
+a new selection. Release Material appears when the item is available. Details and
+history are compact icon controls with visible tooltips and accessible names. Add
+Stock uses the installed Tabler Package Import icon.
+
+CENTERED SUCCESS DIALOGS
+
+Successful product, category, storage-location and demo user creation, updates and
+status changes use the shared dialog. So do Stock In, full-sized and remnant Stock Out,
+Material Returns and remnant creation, remnant metadata updates and scrap, simulated
+Excel imports, saved settings and the confirmed demo reset.
+
+Transaction summaries use the posted reference, line quantities and recorded balances
+or remnant status changes. Material Returns include the source issue, applicable
+quantities and created remnant identifiers. The native dialog blocks interaction and
+scrolling behind it and remains open until acknowledged. Validation errors stay with
+their forms. The simulated import confirmation concerns the demo history entry.
+
+FILES
+
+Updated frontend/src/prototype/catalogue.jsx, movements.jsx, service.js, components.jsx,
+directories.jsx, materialReturns.jsx, remnantViews.jsx, operations.jsx, prototype.css
+and frontend/test/prototype.spec.js.
+
+Added frontend/src/prototype/SuccessModal.jsx and this report.
+
+VERIFICATION
+
+- Playwright prototype suite — 11 passed, 16 skipped by design. Tablet and mobile run
+  the navigation and accessibility smoke test, and desktop runs the operation scenarios.
+- Node service tests — 11 passed.
+- ESLint, prototype build and integrated frontend production build — passed.
+- The desktop scenario verified card filters, initial empty quantities, stored drafts,
+  invalid links, the posted reference and balances, cancellation, duplicate-click
+  protection, viewport centering after scroll, focus trapping, and focus restoration.
+- A separate 390 px browser check replenished a low-stock product from three to eight,
+  verified viewport centering and Escape dismissal, and checked settings success.
+  View Movement was also verified in a separate browser session.
+
+MANUAL WALKTHROUGH
+
+1. Open Main Inventory in a separate browser profile for fictional data.
+2. Select each card and compare the tab, applied filter, table and card value. Apply a
+   search and category filter, switch cards, then select Clear Filter.
+3. Search for a low-stock or zero-stock product. Select Add Stock, check the product,
+   location and proposed reference, and enter the received quantity.
+4. Review and confirm. Check the posted reference and stock before and after in the
+   centered dialog. Use Done or View Movement.
+5. Try a rejected issue and cancel a valid review. Check that the ledger contains
+   neither action and neither displays a success dialog.
+
+LIMITATIONS
+
+Inventory data and drafts remain browser-local. The Excel workflow records its demo
+simulation. The backend, live workbook processing and authentication are outside the
+prototype scope.

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Confirm, Page } from '../ui.jsx';
 import { ActiveBadge, DemoTable, Editor, Search, StatusFilter, hasStatus, useDemo } from './components.jsx';
 import { availableAt, balancesFor, matches } from './service.js';
+import { useDraftState } from './drafts.js';
 
 const directories = {
   categories: { title: 'Categories', singular: 'category' },
@@ -12,8 +13,11 @@ const directories = {
 function DirectoryEditor({ kind, item, name, onClose }) {
   const { perform } = useDemo();
   const user = kind === 'users';
-  return <Editor title={(item.id ? 'Edit ' : 'Add ') + name} onClose={onClose} onSave={fields => {
-    perform(api => api.save(kind, { ...item, ...fields, active: item.active ?? true }), 'Demo ' + name + ' saved.');
+  return <Editor draftKey={kind + '.fields.' + (item.id || 'new')} title={(item.id ? 'Edit ' : 'Add ') + name} onClose={onClose} onSave={fields => {
+    perform(api => api.save(kind, { ...item, ...fields, active: item.active ?? true }), {
+      title: name[0].toUpperCase() + name.slice(1) + (item.id ? ' Update Successful' : ' Creation Successful'),
+      message: fields.name + (item.id ? ' was updated.' : ' was added.'),
+    });
   }}>
     {kind === 'locations' && <label>Location code<input name="code" required maxLength={40} defaultValue={item.code} /></label>}
     {user && <label>Username<input name="username" required maxLength={80} defaultValue={item.username} /></label>}
@@ -27,10 +31,10 @@ function DirectoryEditor({ kind, item, name, onClose }) {
 
 export function Directory({ kind }) {
   const { data, perform } = useDemo();
-  const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [search, setSearch] = useDraftState(kind + '.search', '');
+  const [status, setStatus] = useDraftState(kind + '.status', '');
   const [page, setPage] = useState(1);
-  const [item, setItem] = useState(null);
+  const [item, setItem] = useDraftState(kind + '.editor', null);
   const [toggle, setToggle] = useState(null);
   const [error, setError] = useState('');
   const { title, singular } = directories[kind];
@@ -62,7 +66,10 @@ export function Directory({ kind }) {
     {toggle && <Confirm title={(toggle.active ? 'Deactivate ' : 'Activate ') + toggle.name + '?'} onClose={() => setToggle(null)}
       error={error} onConfirm={() => {
         try {
-          perform(api => api.save(kind, { ...toggle, active: !toggle.active }), 'Demo ' + singular + ' status updated.');
+          perform(api => api.save(kind, { ...toggle, active: !toggle.active }), {
+            title: singular[0].toUpperCase() + singular.slice(1) + (toggle.active ? ' Deactivated Successfully' : ' Activated Successfully'),
+            message: toggle.name + (toggle.active ? ' is now inactive.' : ' is now active.'),
+          });
           setToggle(null);
         } catch (failure) { setError(failure.message); }
       }}><p>{users ? 'This updates the mock account used in the user list.' : 'Existing inventory links and movement history are retained.'}</p></Confirm>}

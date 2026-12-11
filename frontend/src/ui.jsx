@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 
 export function Page({ title, detail, action, children }) {
   return <>
@@ -41,8 +41,9 @@ export function Badge({ children }) {
   return <span className={'badge ' + String(children).toLowerCase().replaceAll(' ', '-')}>{children}</span>;
 }
 
-export function Confirm({ title, children, onClose, onConfirm, busy, error }) {
+export function Confirm({ title, children, onClose, onConfirm, busy, error, backLabel = 'Back', confirmLabel = 'Confirm', className }) {
   const ref = useRef(null);
+  const id = useId();
   useEffect(() => {
     const trigger = document.activeElement;
     const dialog = ref.current;
@@ -52,13 +53,13 @@ export function Confirm({ title, children, onClose, onConfirm, busy, error }) {
       if (trigger?.isConnected) trigger.focus();
     };
   }, []);
-  return <dialog ref={ref} aria-labelledby="confirm-title" onCancel={event => {
+  return <dialog ref={ref} className={className} aria-labelledby={id} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
   }}>
-    <h2 id="confirm-title">{title}</h2>{children}<Notice error={error} />
-    <div className="actions"><button type="button" disabled={busy} onClick={onClose}>Back</button>
-      <button type="button" className="primary" disabled={busy} onClick={onConfirm}>{busy ? 'Submitting…' : 'Confirm'}</button>
+    <h2 id={id}>{title}</h2>{children}<Notice error={error} />
+    <div className="actions"><button type="button" disabled={busy} onClick={onClose}>{backLabel}</button>
+      <button type="button" className="primary" disabled={busy} onClick={onConfirm}>{busy ? 'Submitting…' : confirmLabel}</button>
     </div>
   </dialog>;
 }

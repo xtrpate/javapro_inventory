@@ -37,9 +37,9 @@ const groups = [
   ['Overview', [['/', 'Dashboard', IconLayoutDashboard]]],
   ['Catalogue', [['/products', 'Product Master', IconBox], ['/categories', 'Categories', IconTags], ['/locations', 'Locations', IconBuildingWarehouse]]],
   ['Inventory', [['/inventory', 'Inventory', IconChartBar, false, 'prototype'],
-    ['/opening-stock', 'Opening Stock', IconStack2, true, 'integrated'], ['/stock-in', 'Stock In', IconPackageImport], ['/stock-out', 'Stock Out', IconPackageExport],
+    ['/opening-stock', 'Opening Stock', IconStack2, true, 'integrated'], ['/stock-in', 'Stock In', IconPackageImport], ['/stock-out', 'Stock Out', IconPackageExport], ['/movements', 'Movements', IconArrowsExchange],
     ['/returns', 'Material Returns', IconArrowBackUp, false, 'prototype'], ['/remnants', 'Remnant Inventory', RemnantIcon, false, 'prototype'],
-    ['/stock', 'Stock Levels', IconChartBar, false, 'integrated'], ['/search', 'Product Search', IconSearch], ['/movements', 'Movements', IconArrowsExchange]]],
+    ['/stock', 'Stock Levels', IconChartBar, false, 'integrated'], ['/search', 'Product Search', IconSearch]]],
   ['Operations', [['/import', 'Excel Import', IconFileSpreadsheet, true], ['/reports', 'Reports', IconReport]]],
   ['Administration', [['/users', 'Users', IconUsers, true], ['/settings', 'Settings', IconSettings]]],
 ];

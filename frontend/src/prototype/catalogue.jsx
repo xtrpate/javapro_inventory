@@ -1,31 +1,49 @@
 import { useState } from 'react';
-import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
+import IconAlertTriangle from '@tabler/icons-react/icons/IconAlertTriangle';
+import IconBoxMultiple from '@tabler/icons-react/icons/IconBoxMultiple';
+import IconComponents from '@tabler/icons-react/icons/IconComponents';
+import IconEye from '@tabler/icons-react/icons/IconEye';
+import IconHistory from '@tabler/icons-react/icons/IconHistory';
+import IconPackage from '@tabler/icons-react/icons/IconPackage';
+import IconPackageImport from '@tabler/icons-react/icons/IconPackageImport';
+import IconPackageOff from '@tabler/icons-react/icons/IconPackageOff';
 import { Badge, Confirm, Notice, Page, ProductLink, number } from '../ui.jsx';
-import { ActiveBadge, DemoTable, Editor, Metrics, Modal, Search, Selection, Specs, StatusFilter, hasStatus, useDemo } from './components.jsx';
+import { ActiveBadge, DemoTable, Editor, Modal, Search, Selection, Specs, StatusFilter, hasStatus, useDemo } from './components.jsx';
 import {
   dimensionsLabel, displayMeasure, formName, matchingCut, materialForms, measure, measurements,
 } from './materialGeometry.js';
 import { MaterialPreview, RemnantDetail, conditionOptions, formOptions } from './remnantViews.jsx';
 import { availableAt, availableRemnants, balancesFor, findById, inventoryRows, labelFor, matches, specification, stockRows } from './service.js';
+import { findStockUnit, quantityInBoxes, stockQuantity, stockUnit, stockUnits } from './stockUnits.js';
+import { readDraft, useDraftParams, useDraftState } from './drafts.js';
+import { tx } from './transactionLabels.js';
 
 function ProductEditor({ row, close }) {
   const { data, perform } = useDemo();
-  const [form, setForm] = useState(row.form || 'other');
-  const [tracking, setTracking] = useState(Boolean(row.tracking));
+  const draftKey = 'product-fields.' + (row.id || 'new');
+  const [restored] = useState(() => readDraft(draftKey) ?? {});
+  const [form, setForm] = useState(restored.form || row.form || 'other');
+  const unitLocked = Boolean(row.id && data.movements.some(movement => movement.lines.some(line => line.product_id === row.id)));
+  const [unit, setUnit] = useState(() => (unitLocked ? stockUnit(row).id :
+    findStockUnit(restored.unit)?.id ?? (row.id ? stockUnit(row).id : '')));
+  const boxed = unit === 'boxes';
+  const [tracking, setTracking] = useState(() => !boxed && (restored.tracking ?? Boolean(row.tracking)));
   const [previewDims, setPreviewDims] = useState({
-    length_mm: row.length_mm ?? '',
-    width_mm: row.width_mm ?? '',
+    length_mm: restored.length_mm ?? row.length_mm ?? '',
+    width_mm: restored.width_mm ?? row.width_mm ?? '',
   });
   const categories = data.categories.filter(item => item.active || row.category_id === item.id);
   const locations = data.locations.filter(item => item.active || row.location_id === item.id);
   const config = materialForms[form] || materialForms.other;
 
-  return <Editor title={row.id ? 'Edit product' : 'Add product'} onClose={close} onSave={fields => {
+  return <Editor draftKey={draftKey} title={row.id ? 'Edit product' : 'Add product'} onClose={close} onSave={fields => {
     const record = {
       ...row,
       ...fields,
       form,
       tracking,
+      unit,
       category_id: Number(fields.category_id),
       location_id: Number(fields.location_id),
       reorder_level: fields.reorder_level,
@@ -35,7 +53,10 @@ function ProductEditor({ row, close }) {
     for (const key of Object.keys(measurements)) {
       record[key] = config.fields.includes(key) && fields[key] !== '' && fields[key] != null ? fields[key] : null;
     }
-    perform(service => service.save('products', record), row.id ? 'Demo product updated.' : 'Demo product added.');
+    perform(service => service.save('products', record), {
+      title: row.id ? 'Product Update Successful' : 'Product Creation Successful',
+      message: record.name + (row.id ? ' was updated in Product Master.' : ' was added to Product Master.'),
+    });
   }}>
     <label>SKU<input name="sku" required maxLength={80} defaultValue={row.sku} /></label>
     <label>Product name<input name="name" required maxLength={200} defaultValue={row.name} /></label>
@@ -54,11 +75,24 @@ function ProductEditor({ row, close }) {
     </label>
     <label>Material or grade<input name="material" required={tracking} maxLength={120} defaultValue={row.material} /></label>
     <label className="demo-check-label full">
-      <input type="checkbox" className="remnant-check" name="tracking" checked={tracking}
+      <input type="checkbox" className="remnant-check" name="tracking" checked={tracking} disabled={boxed}
         onChange={event => setTracking(event.target.checked)} />
       <span>Remnant tracking supported (individually track reusable offcuts by physical dimensions)</span>
     </label>
-    <label>Stock unit<input value="Pieces" readOnly /></label>
+    <label>Unit{unitLocked ? <input value={stockUnit(row).label} readOnly /> :
+      <select aria-label="Unit" name="unit" required value={unit} onChange={event => {
+        const next = event.target.value;
+        setUnit(next);
+        if (next === 'boxes') setTracking(false);
+      }}>
+        <option value="">Select unit</option>
+        {stockUnits.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+      </select>}
+    </label>
+    {!row.id && <label>Quantity<input name="initial_quantity" aria-label="Quantity" type="number" min={0} max={2147483647} step={1}
+      defaultValue={0} /><small className="muted">Starting stock at the selected location{boxed ? ', in boxes' : ''}.</small></label>}
+    {boxed && <label>Quantity per box<input name="quantity_per_box" type="number" min={1} max={2147483647} step={1}
+      required readOnly={unitLocked} defaultValue={row.quantity_per_box} /></label>}
     <label>Reorder level<input name="reorder_level" type="number" min={0} max={2147483647} required defaultValue={row.reorder_level ?? 0} /></label>
     {config.fields.map(key => {
       const label = config.labels?.[key] || measurements[key];
@@ -110,17 +144,21 @@ function ProductInfo({ row }) {
         ...[...remnantMeasures].map(([unit,size]) => ['Reusable ' + (unit === 'area' ? 'area' : 'length'), displayMeasure(unit,size)]),
       ] : []),
       ['Default location', labelFor(data.locations, row.location_id)],
-      ['Unit', 'Pieces'],
+      ['Unit', stockUnit(row).label],
+      ...(stockUnit(row).id === 'boxes' ? [['Quantity per box', number(row.quantity_per_box)]] : []),
       ['Reorder level', row.reorder_level],
       ['Status', <ActiveBadge active={row.active} />],
       ['Notes', row.description],
     ]} />
     <div><h2>Available stock (full-sized)</h2><DemoTable label="Stock by location" empty="No full-sized pieces currently in stock."
-      columns={['Location', 'Pieces']} rows={stored.map(([name, quantity]) => ({ key: name, cells: [name, number(quantity)] }))} /></div>
+      columns={[tx.location, 'Available Quantity']} rows={stored.map(([name, quantity]) => ({ key: name, cells: [name,
+        stockQuantity(row, quantity) + (stockUnit(row).id === 'boxes' && row.quantity_per_box
+          ? ' (' + number(quantityInBoxes(row, quantity)) + ' pieces)' : ''),
+      ] }))} /></div>
     {(row.tracking || remnants.length > 0) && <div>
       <h2>Available remnants ({remnants.length})</h2>
       <DemoTable label="Available remnants" empty="No reusable remnants currently in stock for this product."
-        columns={['Remnant ID', 'Dimensions', 'Measure', 'Location', 'Condition']}
+        columns={['Remnant ID', 'Dimensions', 'Usable Measure', tx.location, 'Condition']}
         rows={remnants.map(item => ({
           key: item.id,
           cells: [
@@ -140,7 +178,7 @@ export function ProductDetails() {
   const { id } = useParams();
   const back = useLocation().state?.back || '/products';
   const row = findById(data.products, id);
-  const [edit, setEdit] = useState(false);
+  const [edit, setEdit] = useDraftState('product-detail.editor.' + id, false);
   return <><Link className="back" to={back}>← Back to inventory</Link>
     {row ? <Page title={row.name} detail={row.sku} action={<button className="primary" onClick={() => setEdit(true)}>Edit product</button>}>
       <div className="panel"><ProductInfo row={row} /></div>{edit && <ProductEditor row={row} close={() => setEdit(false)} />}
@@ -151,25 +189,58 @@ export function ProductDetails() {
 function MainInventoryView() {
   const { data } = useDemo();
   const route = useLocation();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useDraftParams('main-inventory.params');
   const [detail, setDetail] = useState(null);
   const [remnantModal, setRemnantModal] = useState(null);
   const read = key => params.get(key) || '';
   const tab = ['full', 'remnants'].includes(read('tab')) ? read('tab') : 'all';
   const back = route.pathname + route.search;
+  const health = [read('health'), read('status')].find(value => value === 'Low Stock' || value === 'Out of Stock') || '';
+  const statusFilter = health ? '' : read('status');
+  const activeCard = health || (tab === 'remnants' && (!statusFilter || statusFilter === 'Available') ? 'Available Remnants'
+    : tab === 'full' && statusFilter === 'Available' ? 'Full-Sized Stock' : '');
 
   const filter = key => value => setParams(previous => {
     const next = new URLSearchParams(previous);
     if (value) next.set(key, value);
     else next.delete(key);
     if (key !== 'page') next.delete('page');
-    if (key === 'tab' && value === 'remnants') next.delete('health');
+    if (key === 'tab' && (value || 'all') !== tab) {
+      next.delete('health');
+      if (value === 'remnants' && statusFilter !== 'Available') next.delete('status');
+    }
+    if (key === 'status') {
+      next.delete('health');
+      if (value === 'Low Stock' || value === 'Out of Stock') {
+        next.set('tab', 'full');
+        next.set('health', value);
+        next.delete('status');
+      }
+    }
     return next;
   }, { replace: true });
 
   const inventory = inventoryRows(data);
   const products = stockRows(data);
-  const health = read('health');
+  const cards = [
+    { title: 'Products', value: data.products.length, icon: IconPackage, note: 'Product Master' },
+    { title: 'Full-Sized Stock', value: products.reduce((sum, row) => sum + row.quantity, 0), icon: IconBoxMultiple, note: 'Available stock units' },
+    { title: 'Available Remnants', value: inventory.filter(row => row.remnant).length, icon: IconComponents, note: 'Individually tracked pieces' },
+    { title: 'Low Stock', value: products.filter(row => row.status === 'Low Stock').length, icon: IconAlertTriangle, note: 'Unique products', tone: 'low' },
+    { title: 'Out of Stock', value: products.filter(row => row.status === 'Out of Stock').length, icon: IconPackageOff, note: 'Unique products', tone: 'critical' },
+  ];
+  function applyCard(title) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      for (const key of ['tab', 'status', 'health', 'page']) next.delete(key);
+      if (title && title !== activeCard) {
+        next.set('tab', title === 'Available Remnants' ? 'remnants' : 'full');
+        if (title === 'Full-Sized Stock' || title === 'Available Remnants') next.set('status', 'Available');
+        else next.set('health', title);
+      }
+      return next;
+    }, { replace: true });
+  }
   const grades = [...new Set(inventory.map(row => row.material.material).filter(Boolean))].sort();
   const dimensions = [
     ['thickness', 'Thickness (mm)'], ['diameter', 'Diameter (mm)'],
@@ -184,7 +255,7 @@ function MainInventoryView() {
     (!read('grade') || material.material === read('grade')) &&
     (!read('form') || material.form === read('form')) &&
     (!health || (type === 'full' && material.status === health && (health === 'Out of Stock' || quantity > 0))) &&
-    (!read('status') || (read('status') === 'Available' ? quantity > 0 : status === read('status'))) &&
+    (!statusFilter || (statusFilter === 'Available' ? quantity > 0 : status === statusFilter)) &&
     dimensions.every(([key]) => {
       const value = Number(read(key));
       const actual = material[key + '_mm'];
@@ -194,16 +265,19 @@ function MainInventoryView() {
 
   return <Page title="Main Inventory" detail="View full-sized materials and reusable remnants across storage locations.">
     <div className="stack">
-      <Metrics items={[
-        ['Registered products', data.products.length],
-        ['Available full-sized pieces', products.reduce((sum, row) => sum + row.quantity, 0)],
-        ['Available remnant pieces', inventory.filter(row => row.remnant).length],
-        ['Low-stock products', products.filter(row => row.status === 'Low Stock').length],
-        ['Out-of-stock products', products.filter(row => row.status === 'Out of Stock').length],
-      ]} />
+      <div className="main-inventory-cards" aria-label="Inventory Summary">
+        {cards.map(({ title, value, note, icon: Icon, tone }) => {
+          const contents = <><Icon size={21} stroke={1.7} aria-hidden="true" /><strong>{number(value)}</strong><span>{title}</span><small>{note}</small></>;
+          const className = 'main-inventory-card' + (tone ? ' main-inventory-card-' + tone : '');
+          return title === 'Products' ? <Link key={title} to="/products" className={className}>{contents}</Link>
+            : <button key={title} type="button" className={className} aria-pressed={activeCard === title} onClick={() => applyCard(title)}>{contents}</button>;
+        })}
+      </div>
       <div className="panel stack">
-        {health && <div className="actions">
-          <span>Product stock health · {health}</span><button type="button" onClick={() => filter('health')('')}>Clear stock health filter</button>
+        {(activeCard || statusFilter) && <div className="inventory-applied-filter">
+          <span role="status">{health ? 'Product stock health · ' + health : 'Inventory filter · ' + (activeCard || statusFilter)}</span>
+          {health && <small>Cards count products. The table shows a row per storage location.</small>}
+          <button type="button" onClick={() => applyCard('')}>Clear Filter</button>
         </div>}
         <div className="demo-tabs" role="tablist" aria-label="Inventory type">
           {[['all','All Inventory'],['full','Full-sized Materials'],['remnants','Reusable Remnants']].map(([id,name]) =>
@@ -213,11 +287,12 @@ function MainInventoryView() {
         <div className="filters">
           <Search value={read('q')} onChange={filter('q')} placeholder="SKU, product name or remnant ID" />
           <Selection label="Category" items={data.categories} value={read('category')} onChange={filter('category')} />
-          <Selection label="Storage location" items={data.locations} value={read('location')} onChange={filter('location')} />
+          <Selection label={tx.location} items={data.locations} value={read('location')} onChange={filter('location')} />
           <Selection label="Material form" items={formOptions} value={read('form')} onChange={filter('form')} />
           <Selection label="Material grade" items={grades.map(name => ({ id: name, name }))} value={read('grade')} onChange={filter('grade')} />
-          <Selection label="Availability status" value={read('status')} onChange={filter('status')}
-            items={['Available','In Stock','Low Stock','Out of Stock','Unavailable'].map(name => ({ id: name, name }))} />
+          <Selection label="Availability status" value={health || statusFilter} onChange={filter('status')}
+            items={(tab === 'remnants' ? ['Available'] : ['Available','In Stock','Low Stock','Out of Stock','Unavailable'])
+              .map(name => ({ id: name, name }))} />
         </div>
         <details className="demo-filters"><summary>Dimension filters</summary>
           <div className="form-grid">{dimensions.map(([key,label]) => <label key={key}>{label}
@@ -228,21 +303,28 @@ function MainInventoryView() {
         {invalid ? <Notice error="Use positive measurements up to 50,000 mm with up to three decimals." /> :
           <DemoTable label="Main Inventory" empty="No materials match the selected filters."
             page={Math.max(1, Number(read('page')) || 1)} setPage={filter('page')} pageSize={data.settings.pageSize}
-            columns={['Item code','Material','Inventory type','Category','Grade','Form','Dimensions','Location','Available','Stock status','Actions']}
+            columns={['Item Code',tx.product,'Inventory Type','Category','Grade','Form','Dimensions',tx.location,'Available Quantity',tx.unit,'Stock Status','Actions']}
             rows={rows.map(({ key, code, material, location, quantity, status, remnant }) => {
               const query = remnant ? 'remnant=' + remnant.id : 'product=' + material.id + '&location=' + location.id;
               return { key, cells: [
                 code, material.name, <Badge>{remnant ? 'Remnant' : 'Full-sized'}</Badge>,
                 labelFor(data.categories, material.category_id), material.material || '—', formName(material),
                 remnant ? dimensionsLabel(material) : specification({ ...material, material: '' }) || '—',
-                location.name, number(quantity), <Badge>{status}</Badge>,
-                <div className="demo-row-actions">
-                  <button onClick={() => remnant ? setRemnantModal({ row: remnant }) : setDetail(material)}>View details</button>
+                location.name, number(quantity), remnant ? 'Pieces' : stockUnit(material).label, <Badge>{status}</Badge>,
+                <div className="inventory-row-actions">
+                  {!remnant && <Link className="button inventory-add-stock" to={'/stock-in?from=inventory&' + query}>
+                    <IconPackageImport size={16} aria-hidden="true" />Add Stock
+                  </Link>}
+                  {quantity > 0 && <Link className="button" to={'/stock-out?' + query}>Release Material</Link>}
+                  <button type="button" title={tx.details} aria-label={tx.details}
+                    onClick={() => remnant ? setRemnantModal({ row: remnant }) : setDetail(material)}><IconEye size={17} aria-hidden="true" /></button>
                   {remnant ? <>
-                    <button onClick={() => setRemnantModal({ row: remnant, history: true })}>View remnant history</button>
+                    <button type="button" title="Remnant History" aria-label="Remnant History"
+                      onClick={() => setRemnantModal({ row: remnant, history: true })}><IconHistory size={17} aria-hidden="true" /></button>
                     <ProductLink id={material.product_id} back={back}>View original product</ProductLink>
-                  </> : <Link className="button" to={'/movements?' + query}>View movement history</Link>}
-                  {quantity > 0 && <Link className="button" to={'/stock-out?' + query}>Release material</Link>}
+                  </> : <Link className="button" title="Movement History" aria-label="Movement History" to={'/movements?' + query}>
+                    <IconHistory size={17} aria-hidden="true" />
+                  </Link>}
                 </div>,
               ] };
             })} />}
@@ -263,19 +345,14 @@ const initialSearchCut = {
 function ProductSearchView() {
   const { data } = useDemo();
   const route = useLocation();
-  const [params, setParams] = useSearchParams();
-  const [cut, setCut] = useState(() => ({
-    ...initialSearchCut,
-    q: params.get('q') || '',
-    category: params.get('category') || '',
-    location: params.get('location') || '',
-  }));
+  const [params, setParams] = useDraftParams('product-search.params');
+  const [cutDetails, setCut] = useDraftState('product-search.filters', initialSearchCut);
+  const cut = { ...cutDetails, q: params.get('q') || '', category: params.get('category') || '', location: params.get('location') || '' };
   const [page, setPage] = useState(1);
   const [previewProduct, setPreviewProduct] = useState(null);
   const [previewRemnant, setPreviewRemnant] = useState(null);
 
   const setField = key => value => {
-    setCut(current => ({ ...current, [key]: value }));
     setPage(1);
     if (['q', 'category', 'location'].includes(key)) {
       setParams(previous => {
@@ -284,7 +361,7 @@ function ProductSearchView() {
         else next.delete(key);
         return next;
       }, { replace: true });
-    }
+    } else setCut(current => ({ ...current, [key]: value }));
   };
 
   const invalidNumber = ['thickness', 'diameter', 'wall', 'height', 'length', 'width'].some(key =>
@@ -428,7 +505,7 @@ function ProductSearchView() {
         ) : (
           <DemoTable label="Product Search" empty="No full-sized materials or reusable remnants match the search criteria."
             page={page} setPage={setPage} pageSize={data.settings.pageSize}
-            columns={['Source / Fit', 'Code / SKU', 'Material', 'Grade & Form', 'Specifications', 'Location', 'Available', 'Actions']}
+            columns={['Source / Fit', 'Code / SKU', tx.product, 'Grade & Form', 'Specifications', tx.location, 'Available Quantity', 'Actions']}
             rows={combined.map(item => {
               if (item.kind === 'remnant') {
                 const r = item.row;
@@ -463,7 +540,7 @@ function ProductSearchView() {
                   (row.material || '—') + ' · ' + formName(row),
                   specification(row) || '—',
                   row.places || '—',
-                  number(row.quantity) + ' pc · ' + row.status,
+                  stockQuantity(row, row.quantity) + ' · ' + row.status,
                   <button onClick={() => setPreviewProduct(row)}>Preview</button>,
                 ],
               };
@@ -479,8 +556,8 @@ function ProductSearchView() {
 export function Products({ view = 'master' }) {
   const { data, perform } = useDemo();
   const route = useLocation();
-  const [params, setParams] = useSearchParams();
-  const [edit, setEdit] = useState(null);
+  const [params, setParams] = useDraftParams('product-master.params');
+  const [edit, setEdit] = useDraftState('product-master.editor', null);
   const [toggle, setToggle] = useState(null);
   const [error, setError] = useState('');
 
@@ -527,7 +604,7 @@ export function Products({ view = 'master' }) {
           items={[{ id: 'name', name: 'Product name' }, { id: 'quantity', name: 'Lowest stock first' }]} />
       </div>
       <DemoTable label="Product Master" page={page} setPage={filter('page')} pageSize={data.settings.pageSize}
-        columns={['SKU', 'Product', 'Category', 'Form / Tracking', 'Specifications', 'Location', 'Pieces', 'Reorder', 'Status', 'Actions']}
+        columns={['SKU', tx.product, 'Category', 'Form / Tracking', 'Specifications', tx.location, 'Available Quantity', tx.unit, 'Reorder Level', 'Stock Status', 'Actions']}
         rows={rows.map(row => ({
           key: row.id,
           cells: [
@@ -538,6 +615,7 @@ export function Products({ view = 'master' }) {
             specification(row) || '—',
             row.places || '—',
             number(row.quantity),
+            stockUnit(row).label,
             row.reorder_level,
             <ActiveBadge active={row.active} />,
             <div className="demo-row-actions">
@@ -551,7 +629,10 @@ export function Products({ view = 'master' }) {
     {toggle && <Confirm title={(toggle.active ? 'Deactivate ' : 'Activate ') + toggle.sku + '?'}
       onClose={() => setToggle(null)} error={error} onConfirm={() => {
         try {
-          perform(service => service.save('products', { ...toggle, active: !toggle.active }), 'Demo product status updated.');
+          perform(service => service.save('products', { ...toggle, active: !toggle.active }), {
+            title: toggle.active ? 'Product Deactivated Successfully' : 'Product Activated Successfully',
+            message: toggle.name + (toggle.active ? ' is now inactive.' : ' is now active.'),
+          });
           setToggle(null);
         } catch (failure) { setError(failure.message); }
       }}><p>Existing mock movements and stock balances remain in the demo history.</p></Confirm>}

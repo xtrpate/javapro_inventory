@@ -1,7 +1,10 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Badge, Notice, Pager, Table } from '../ui.jsx';
 import { createDemoService } from './service.js';
 import { nextReference } from './referenceNumbers.js';
+import { readDraft, writeDraft } from './drafts.js';
+import { tx } from './transactionLabels.js';
+import { SuccessModal } from './SuccessModal.jsx';
 
 const DemoContext = createContext(null);
 let service;
@@ -13,6 +16,7 @@ export function DemoProvider({ children }) {
   }
   const data = useSyncExternalStore(service.subscribe, service.getSnapshot);
   const [toast, setToast] = useState(null);
+  const [success, setSuccess] = useState(null);
   const timer = useRef(null);
   useEffect(() => () => clearTimeout(timer.current), []);
   function notify(message) {
@@ -20,19 +24,21 @@ export function DemoProvider({ children }) {
     setToast(message);
     timer.current = setTimeout(() => setToast(null), 5000);
   }
-  function perform(action, message) {
+  function perform(action, presentation) {
     const result = action(service);
     const persisted = typeof result === 'object' ? result.persisted : result;
-    const finalMessage = result?.reference ? message + ' Reference ' + result.reference + '.' : message;
-    notify(persisted ? finalMessage : finalMessage + ' Browser storage could not be updated. Changes will last for this tab only.');
+    clearTimeout(timer.current);
+    setToast(null);
+    setSuccess({ ...presentation, result, persisted });
     return result;
   }
   return <DemoContext.Provider value={{ data, perform, notify }}>
     {children}
-    {!toast && service.hasIncompatibleStorage() && <div className="demo-toast">
+    {!toast && !success && service.hasIncompatibleStorage() && <div className="demo-toast">
       <Notice error="Saved inventory could not be loaded. The original browser data is preserved. The demo is operating with temporary data." />
     </div>}
     {toast && <div className="demo-toast"><Notice message={toast} /><button onClick={() => setToast(null)} aria-label="Dismiss notification">×</button></div>}
+    {success && <SuccessModal {...success} onClose={() => setSuccess(null)} />}
   </DemoContext.Provider>;
 }
 
@@ -40,12 +46,14 @@ export function useDemo() {
   return useContext(DemoContext);
 }
 
-export function ReferenceField({ prefix, label = 'Reference number' }) {
+export function ReferenceField({ prefix, label = tx.reference }) {
   const { data } = useDemo();
+  const hint = useId();
   let reference;
   try { reference = nextReference(data,prefix); }
   catch (error) { reference = error.message; }
-  return <label>{label}<input readOnly value={reference} /><small className="muted">Assigned automatically on posting.</small></label>;
+  return <label>{label}<input aria-label={label} aria-describedby={hint} readOnly value={reference} />
+    <small id={hint} className="muted">Assigned automatically on posting.</small></label>;
 }
 
 export function Selection({ label, items, value, onChange, empty = 'All', ...props }) {
@@ -94,19 +102,42 @@ export function Modal({ title, onClose, children, className = 'demo-modal' }) {
   </dialog>;
 }
 
-export function Editor({ title, onClose, onSave, children, dismissOnSave = true }) {
+export function Editor({ title, onClose, onSave, children, dismissOnSave = true, draftKey }) {
   const [error, setError] = useState('');
-  return <Modal title={title} onClose={onClose}>
-    <form className="stack" onSubmit={event => {
+  const form = useRef(null);
+  useLayoutEffect(() => {
+    const saved = draftKey && readDraft(draftKey);
+    if (!saved) return;
+    for (const control of form.current.elements) {
+      if (!Object.hasOwn(saved, control.name) || control.disabled || control.readOnly) continue;
+      if (control.type === 'select-one' && !Array.from(control.options).some(option => option.value === saved[control.name])) continue;
+      if (control.type === 'checkbox') control.checked = saved[control.name] === true;
+      else control.value = saved[control.name];
+    }
+  }, [draftKey]);
+  function close() {
+    if (draftKey) writeDraft(draftKey, null);
+    onClose();
+  }
+  return <Modal title={title} onClose={close}>
+    <form ref={form} className="stack" onChange={event => {
+      if (!draftKey) return;
+      const values = {};
+      for (const control of event.currentTarget.elements) {
+        if (!control.name || control.disabled || control.type === 'file' || control.type === 'password') continue;
+        values[control.name] = control.type === 'checkbox' ? control.checked : control.value;
+      }
+      writeDraft(draftKey, values);
+    }} onSubmit={event => {
       event.preventDefault();
       setError('');
       try {
         onSave(Object.fromEntries(new FormData(event.currentTarget)));
-        if (dismissOnSave) onClose();
+        if (dismissOnSave) close();
       } catch (failure) { setError(failure.message); }
     }}>
       <div className="form-grid">{children}</div><Notice error={error} />
-      <div className="actions"><button type="button" onClick={onClose}>Cancel</button><button className="primary">Save</button></div>
+      <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary">Save</button></div>
     </form>
   </Modal>;
 }

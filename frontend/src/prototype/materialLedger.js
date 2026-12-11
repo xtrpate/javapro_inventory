@@ -1,6 +1,7 @@
 import { demoAdmin, demoDate } from './fixtures.js';
 import { conditions, dispositionSize, displayMeasure, measure, snapshotMaterial, textField, validateRemnantGeometry } from './materialGeometry.js';
 import { nextReference, transactionReference } from './referenceNumbers.js';
+import { containsPiece, countPieces, mergePieces, pieceNumbers, subtractPieces, validatePieceRanges } from './pieceRanges.js';
 
 export const materialEventNames = {
   'remnant-out': 'Stock Out — Remnant',
@@ -18,6 +19,7 @@ export const statusNames = {
   replaced: 'Replaced by Child Remnants', scrapped: 'Scrapped',
 };
 const dispositionKinds = ['scrap','consumed','loss'];
+export const maxMeasuredReturnPieces = 50;
 export function transactionFields(data, draft, prefix) {
   const reference = transactionReference(data,prefix,draft.requestId);
   const date = draft.date;
@@ -45,6 +47,7 @@ export function issueList(data) {
       const product = data.products.find(item => item.id === line.product_id);
       return {
         id: String(index + 1), quantity: line.quantity, location_id: line.location_id,
+        location: line.location,
         material: line.material || (product && { ...snapshotMaterial(product), tracking: false }),
         legacy: !line.material,
       };
@@ -54,18 +57,61 @@ export function issueList(data) {
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
-export function returnAllowance(data, draft) {
+function issuedSource(data, draft) {
   const issue = issueList(data).find(item => item.id === draft.issueId);
   const line = issue?.lines.find(item => item.id === draft.lineId);
   if (!line) throw new Error('Select a valid Stock Out transaction line.');
-  if (!/^[1-9]\d{0,9}$/.test(String(draft.piece))) throw new Error('Enter a valid issued piece number.');
-  const piece = Number(draft.piece);
-  if (piece > line.quantity) throw new Error('The piece number exceeds the quantity issued on this line.');
-  const key = [issue.id,line.id,piece].join(':');
-  const used = data.returns.filter(row => row.sourceKey === key);
+  return { issue, line };
+}
+
+export function issuedPieceLedger(data, issue, line) {
+  const byPiece = new Map();
+  const grouped = [];
   const { unit, size } = measure(line.material);
-  const remaining = size - used.reduce((total, row) => total + row.accounted,0);
-  return { issue, line, piece, key, unit, size, remaining, used };
+  for (const row of data.returns) {
+    if (row.issueId !== issue.id || row.lineId !== line.id) continue;
+    if (row.pieceRanges && !row.allocations) {
+      grouped.push(row);
+      continue;
+    }
+    for (const allocation of row.allocations ?? [row]) {
+      const entry = byPiece.get(allocation.piece) ?? [];
+      entry.push({ ...allocation, date: row.date, kind: row.kind });
+      byPiece.set(allocation.piece, entry);
+    }
+  }
+  const restored = grouped.filter(row => row.kind === 'unused').flatMap(row => row.pieceRanges);
+  const accounted = grouped.filter(row => row.kind !== 'unused').flatMap(row => row.pieceRanges);
+  const closed = [...restored, ...accounted];
+  for (const [piece, used] of byPiece) {
+    (used.some(row => row.kind === 'unused') ? restored : accounted).push([piece, piece]);
+    if (used.reduce((sum, row) => sum + row.accounted, 0) >= size) closed.push([piece, piece]);
+  }
+  const range = [[1, Number(line.quantity)]];
+  const open = subtractPieces(range, mergePieces(closed));
+  const unused = subtractPieces(range, mergePieces([...restored, ...accounted]));
+  return { issue, line, unit, size, byPiece, grouped, open, unused, previouslyReturned: countPieces(mergePieces(restored)),
+    previouslyAccounted: countPieces(mergePieces(accounted)), remainingReturnable: countPieces(open) };
+}
+
+export function allowanceForPiece(ledger, piece) {
+  const { issue, line, unit, size, byPiece, grouped } = ledger;
+  const used = [...(byPiece.get(piece) ?? []),
+    ...grouped.filter(row => containsPiece(row.pieceRanges, piece)).map(row => ({ ...row, accounted: size }))];
+  const remaining = size - used.reduce((total, row) => total + row.accounted, 0);
+  return { issue, line, piece, key: [issue.id, line.id, piece].join(':'), unit, size, remaining, used };
+}
+
+export function returnAllowance(data, draft) {
+  const { issue, line } = issuedSource(data, draft);
+  return allowanceForPiece(issuedPieceLedger(data, issue, line), readPiece(line, draft.piece));
+}
+
+function readPiece(line, value) {
+  if (!/^[1-9]\d{0,9}$/.test(String(value))) throw new Error('Enter a valid issued piece number.');
+  const piece = Number(value);
+  if (piece > line.quantity) throw new Error('The piece number exceeds the quantity issued on this line.');
+  return piece;
 }
 
 function event(kind, transaction, item, values = {}) {
@@ -99,9 +145,7 @@ export function prepareRemnantIssue(data, draft) {
     remnants: data.remnants.map(row => draft.ids.includes(row.id) ? { ...row, status: 'released', updatedAt: transaction.date } : row) };
 }
 
-export function prepareMaterialReturn(data, draft, availableAtLocation) {
-  const transaction = transactionFields(data, draft, 'RET');
-  const allocation = returnAllowance(data, draft);
+function preparePieceReturn(data, draft, availableAtLocation, transaction, allocation, returnId, remnantOffset = 0) {
   const { issue, line, piece, key, unit, size, remaining, used } = allocation;
   if (transaction.date < issue.date || used.some(row => row.date > transaction.date)) {
     throw new Error('Return date cannot precede the issue or a previous return for this piece.');
@@ -112,7 +156,7 @@ export function prepareMaterialReturn(data, draft, availableAtLocation) {
   const parent = data.remnants.find(row => row.id === line.remnantId);
   if (line.remnantId && (!parent || !['released','replaced'].includes(parent.status))) throw new Error('The source remnant is no longer in a returnable state.');
 
-  const base = { ...transaction, id: crypto.randomUUID(), kind: draft.kind, sourceKey: key, piece, issueId: issue.id, lineId: line.id,
+  const base = { ...transaction, id: returnId, kind: draft.kind, sourceKey: key, piece, issueId: issue.id, lineId: line.id,
     sourceReference: issue.reference, project: textField(draft.project || issue.reason, 'project reference', 150),
     material: line.material, rootId: line.rootId || key, parentId: parent?.id || null, parentCode: parent?.code || '',
     location_id: line.location_id, location: line.location || data.locations.find(row => row.id === line.location_id)?.name,
@@ -161,7 +205,7 @@ export function prepareMaterialReturn(data, draft, availableAtLocation) {
       const location = activeLocation(data, row.locationId);
       const amount = measure(material).size;
       account(amount);
-      const child = { id: crypto.randomUUID(), code: nextReference(data,'REM',children.length + 1),
+      const child = { id: crypto.randomUUID(), code: nextReference(data,'REM',remnantOffset + children.length + 1),
         material, location_id: location.id, location: location.name, condition: row.condition,
         photo: row.photo === true, notes: textField(row.notes, 'condition notes', 250),
         status: 'available', createdAt: transaction.date, updatedAt: transaction.date,
@@ -180,7 +224,7 @@ export function prepareMaterialReturn(data, draft, availableAtLocation) {
     dispose(draft.extra.kind, draft.extra.reconcile ? allowance : dispositionSize(unit, draft.extra.amount),
       textField(draft.extra.reason, 'additional disposition reason', 250, true));
   }
-  const priorChildren = used.some(row => row.childIds.length);
+  const priorChildren = used.some(row => row.childIds?.length);
   const posted = { ...base, accounted: remaining - allowance, remaining: allowance,
     childIds: children.map(row => row.id), manual: draft.manual === true, rotate: draft.rotate === true };
   let nextParent = restoredParent;
@@ -192,7 +236,102 @@ export function prepareMaterialReturn(data, draft, availableAtLocation) {
   }
   for (const move of movements) Object.assign(move, { returnId: base.id, issueId: issue.id, lineId: line.id, piece,
     sourceReference: issue.reference, parentId: base.parentId, parentCode: base.parentCode, rootId: base.rootId, project: base.project });
-  return { posted, movements, restore, remnants: [...data.remnants.map(row => row.id === nextParent?.id ? nextParent : row), ...children] };
+  return { posted, movements, restore, children, nextParent };
+}
+
+function prepareWholePieceGroup(data, draft, availableAtLocation, transaction, ledger, ranges, quantity, id) {
+  const { issue, line } = ledger;
+  const unused = draft.kind === 'unused';
+  const location = unused ? activeLocation(data, draft.locationId) : data.locations.find(row => row.id === line.location_id);
+  const productId = line.material.product_id;
+  const posted = { ...transaction, id, kind: draft.kind, issueId: issue.id, lineId: line.id, pieceRanges: ranges,
+    sourceReference: issue.reference, project: textField(draft.project || issue.reason, 'project reference', 150),
+    material: line.material, location_id: location?.id ?? line.location_id, location: location?.name ?? line.location,
+    unit: 'piece', issued: quantity, accounted: quantity, prior: 0, remaining: 0,
+    remainingReturnable: ledger.remainingReturnable - quantity, childIds: [] };
+  let restore = null;
+  let details;
+  if (unused) {
+    if (!conditions.slice(0, 2).includes(draft.condition)) throw new Error('Select an acceptable condition for an unused return.');
+    if (!data.products.some(row => row.id === productId && row.active)) throw new Error('The original product is inactive or unavailable.');
+    const previous = availableAtLocation(productId, location.id);
+    const balance = previous + quantity;
+    if (balance > 2147483647) throw new Error('The destination has reached the maximum piece balance.');
+    restore = { product_id: productId, location_id: location.id, location: location.name,
+      quantity, previous, balance, material: line.material };
+    details = { quantity, previous, balance, condition: draft.condition };
+  } else {
+    details = { reason: textField(draft.reason, 'disposition reason', 250, true) };
+  }
+  const movements = [event(unused ? 'unused-return' : draft.kind, transaction, posted, {
+    ...details, amount: quantity, unit: 'piece', returnId: id, sourceReference: issue.reference,
+    issueId: issue.id, lineId: line.id, pieceRanges: ranges, project: posted.project,
+  })];
+  return { posted, movements, restore, remnants: data.remnants };
+}
+
+export function prepareMaterialReturn(data, draft, availableAtLocation) {
+  const transaction = transactionFields(data, draft, 'RET');
+  const id = crypto.randomUUID();
+  const { issue, line } = issuedSource(data, draft);
+  if (!data.products.some(row => row.id === line.material.product_id)) throw new Error('The original product is unavailable.');
+  if (transaction.date < issue.date) throw new Error('Return date cannot precede the issue.');
+  const ledger = issuedPieceLedger(data, issue, line);
+  let ranges;
+  if (draft.selection !== undefined) {
+    if (draft.selection?.issueId !== issue.id || draft.selection?.lineId !== line.id) {
+      throw new Error('The selected pieces belong to a different Stock Out transaction or line.');
+    }
+    ranges = validatePieceRanges(draft.selection.ranges, Number(line.quantity));
+    const eligible = draft.kind === 'unused' ? ledger.unused : ledger.open;
+    if (subtractPieces(ranges, eligible).length) throw new Error('The selection contains pieces that are already returned or accounted for.');
+  } else {
+    const piece = readPiece(line, draft.piece);
+    ranges = [[piece, piece]];
+  }
+  const quantity = countPieces(ranges);
+  if (!['unused', 'reusable', 'scrap', 'consumed'].includes(draft.kind)) throw new Error('Select a valid return condition.');
+  if (draft.kind === 'reusable' && !line.material.tracking) throw new Error('This product does not support remnant tracking.');
+  if (quantity > 1 && line.material.tracking && draft.verifyPieces !== true) {
+    throw new Error('Verify that the selected pieces match the physical materials being returned.');
+  }
+  if (quantity > 1 && (draft.kind === 'unused' || !line.material.tracking)) {
+    return prepareWholePieceGroup(data, draft, availableAtLocation, transaction, ledger, ranges, quantity, id);
+  }
+  if (quantity > maxMeasuredReturnPieces) throw new Error('Review up to ' + maxMeasuredReturnPieces + ' individually measured pieces per return.');
+
+  const details = new Map();
+  if (quantity > 1) {
+    if (!Array.isArray(draft.details) || draft.details.length !== quantity) throw new Error('Enter return details for every selected piece.');
+    for (const detail of draft.details) {
+      if (!detail || !Number.isSafeInteger(detail.piece) || !containsPiece(ranges, detail.piece) || details.has(detail.piece)) {
+        throw new Error('Return details must identify each selected piece exactly once.');
+      }
+      details.set(detail.piece, detail);
+    }
+  }
+  const changes = [];
+  let offset = 0;
+  for (const piece of pieceNumbers(ranges)) {
+    const pieceDraft = quantity === 1 ? draft : { ...details.get(piece), kind: draft.kind, project: draft.project };
+    const change = preparePieceReturn(data, pieceDraft, availableAtLocation, transaction, allowanceForPiece(ledger, piece), id, offset);
+    changes.push(change);
+    offset += change.children.length;
+  }
+  const first = changes[0];
+  const allocations = changes.map(change => change.posted);
+  const sum = key => allocations.reduce((total, allocation) => total + allocation[key], 0);
+  const remainingReturnable = ledger.remainingReturnable - allocations.filter(row => row.remaining === 0).length;
+  const posted = quantity === 1 ? { ...first.posted, remainingReturnable } : {
+    ...first.posted, sourceKey: undefined, rootId: undefined, piece: undefined, pieceRanges: ranges, remainingReturnable,
+    issued: sum('issued'), accounted: sum('accounted'), prior: sum('prior'), remaining: sum('remaining'),
+    childIds: allocations.flatMap(row => row.childIds),
+    allocations: allocations.map(({ piece, sourceKey, rootId, issued, accounted, prior, remaining, childIds }) =>
+      ({ piece, sourceKey, rootId, issued, accounted, prior, remaining, childIds })),
+  };
+  const parents = new Map(changes.filter(change => change.nextParent).map(change => [change.nextParent.id, change.nextParent]));
+  return { posted, movements: changes.flatMap(change => change.movements), restore: first.restore,
+    remnants: [...data.remnants.map(row => parents.get(row.id) ?? row), ...changes.flatMap(change => change.children)] };
 }
 
 export function updateRemnant(data, id, draft) {

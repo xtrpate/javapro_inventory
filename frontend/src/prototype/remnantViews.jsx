@@ -6,6 +6,10 @@ import { demoDate } from './fixtures.js';
 import { conditions, dimensionsLabel, displayMeasure, formName, materialForms, measure } from './materialGeometry.js';
 import { materialEventNames, prepareRemnantIssue, remnantHistory, statusNames } from './materialLedger.js';
 import { availableRemnants, matches } from './service.js';
+import { CustomerReference } from './CustomerReference.jsx';
+import { useDraftState, writeDraft } from './drafts.js';
+import { quantityLabel, tx } from './transactionLabels.js';
+import { MovementQuantity, eventQuantity, eventStock, provided } from './transactionPresentation.jsx';
 
 export const formOptions = Object.entries(materialForms).map(([id,value]) => ({ id, name: value.name }));
 export const conditionOptions = conditions.map(name => ({ id: name, name }));
@@ -20,13 +24,15 @@ export function MaterialPreview({ length, width, planar, irregular }) {
 }
 
 export function EventsTable({ events, label = 'Material events' }) {
-  return <DemoTable label={label} columns={['Date','Reference','Event','SKU','Remnant','Location','Source / parent','Previous → updated','Notes']}
+  const issued = events.length > 0 && events.every(row => row.kind === 'remnant-out');
+  return <div className="transaction-table"><DemoTable label={label}
+    columns={[tx.date, tx.reference, tx.type, 'SKU', 'Remnant ID', tx.location, 'Source / Parent',
+      issued ? quantityLabel('remnant-out') : tx.quantity, tx.before, tx.after, tx.by, 'Remarks']}
     rows={events.map(row => ({ key: row.id, cells: [
       row.date,row.reference,materialEventNames[row.kind] || row.kind,row.material.sku,row.remnantCode || '—',row.location || '—',
       [row.sourceReference,row.parentCode].filter(Boolean).join(' · ') || '—',
-      [row.previous,row.balance].filter(value => value != null).join(' → ') || '—',
-      [row.amount ? displayMeasure(row.unit,row.amount) : '',row.reason,row.remarks,row.by].filter(Boolean).join(' · '),
-    ] }))} />;
+      eventQuantity(row), ...eventStock(row), row.by, [row.reason,row.remarks].filter(Boolean).join(' · ') || '—',
+    ] }))} /></div>;
 }
 
 export function RemnantDetail({ row, history = false, onClose }) {
@@ -38,16 +44,16 @@ export function RemnantDetail({ row, history = false, onClose }) {
   return <Modal title={row.code + (history ? ' material history' : ' details')}
     className={history ? 'demo-modal demo-modal-wide' : 'demo-modal'} onClose={onClose}>
     <Specs items={[
-      ['Original product',row.material.sku + ' · ' + row.material.name],['Grade',row.material.material],['Form',formName(row.material)],
+      ['SKU',row.material.sku],[tx.product,row.material.name],['Grade',row.material.material],['Form',formName(row.material)],
       ['Dimensions',dimensionsLabel(row.material)],['Shape',row.material.shape],['Shape description',row.material.shape_notes],
       ['Usable measurement',displayMeasure(measure(row.material).unit, measure(row.material).size)],
       ['Verified usable rectangle',row.material.usable_length_mm ? row.material.usable_length_mm + ' × ' + row.material.usable_width_mm + ' mm' : null],
-      ['Location',row.location],['Condition',row.condition],['Condition notes',row.notes],['Remarks',row.remarks],
-      ['Status',statusNames[row.status]],['Returned',row.createdAt],['Last change',row.updatedAt],
-      ['Stock Out line',row.sourceReference + ' / ' + row.lineId],['Material Return',row.returnReference],
+      [tx.location,row.location],['Condition',row.condition],['Condition Notes',row.notes],['Remarks',row.remarks],
+      ['Remnant Status',statusNames[row.status]],[tx.date,row.createdAt],['Last Updated',row.updatedAt],
+      ['Source Stock Out Reference No.',row.sourceReference],['Source Line',row.lineId],['Material Return Reference No.',row.returnReference],
       ['Parent remnant',parent?.code],['Child remnants',children.map(item => item.code).join(', ')],
       ['Root issue',sourceIssue?.reference],['Root piece',row.rootId],['Photo',row.photo ? 'Requested · photo placeholder' : null],
-    ]} />
+    ].map(([label, value]) => [label, provided(value)])} />
     <MaterialPreview length={row.material.length_mm} width={row.material.width_mm}
       planar={materialForms[row.material.form]?.planar} irregular={row.material.shape === 'irregular'} />
     {history && <EventsTable label="Material history" events={[...root].reverse()} />}
@@ -56,6 +62,7 @@ export function RemnantDetail({ row, history = false, onClose }) {
 
 function RemnantEdit({ row, scrap, onClose }) {
   const { data, perform } = useDemo();
+  const draftKey = 'remnant-fields.' + row.id + (scrap ? '.scrap' : '.metadata');
   const [draft, setDraft] = useState(() => ({
     requestId: crypto.randomUUID(), date: demoDate(), kind: scrap ? 'scrap' : 'metadata',
     condition: row.condition, locationId: String(row.location_id), reason: scrap ? '' : row.notes || '',
@@ -65,30 +72,36 @@ function RemnantEdit({ row, scrap, onClose }) {
   const [busy, setBusy] = useState(false);
   const activeLocations = data.locations.filter(loc => loc.active || loc.id === row.location_id);
   const submit = fields => {
-    perform(service => service.changeRemnant(row.id, fields), scrap ? 'Remnant marked as scrap.' : 'Remnant metadata updated.');
+    perform(service => service.changeRemnant(row.id, fields), {
+      title: scrap ? 'Remnant Scrap Successful' : 'Remnant Update Successful',
+      message: row.code + (scrap ? ' was removed from reusable stock.' : ' was updated in Remnant Inventory.'),
+    });
   };
-  if (confirm) return <Confirm title={'Scrap ' + row.code + '?'} onClose={onClose} busy={busy} error={error} onConfirm={() => {
+  function close() { writeDraft(draftKey, null); onClose(); }
+  if (confirm) return <Confirm title={'Confirm Scrap · ' + row.code} confirmLabel="Confirm Scrap" backLabel="Back to Edit"
+    onClose={() => { setConfirm(false); setError(''); }} busy={busy} error={error} onConfirm={() => {
     if (busy) return;
     setBusy(true);
-    try { submit(draft); onClose(); }
+    try { submit(draft); close(); }
     catch (failure) { setError(failure.message); }
     finally { setBusy(false); }
-  }}><p>This records a scrap disposition and removes the piece from reusable stock.</p>
+  }}><p className="transaction-effect transaction-effect-out">Confirming scraps this remnant and removes it from reusable stock.</p>
+    <Specs items={[['Quantity to Scrap', <MovementQuantity direction="out">1 remnant</MovementQuantity>],
+      ['Remnant Status Before', 'Available'], ['Remnant Status After', 'Scrapped']]} />
     <ReferenceField prefix="SCR" />
-    <button type="button" disabled={busy} onClick={() => { setConfirm(false); setError(''); }}>Edit disposition</button>
   </Confirm>;
-  return <Editor title={(scrap ? 'Mark as scrap · ' : 'Edit metadata · ') + row.code}
+  return <Editor draftKey={draftKey} title={(scrap ? 'Mark as scrap · ' : 'Edit metadata · ') + row.code}
     onClose={onClose} onSave={fields => {
       const next = { ...draft, ...fields };
       if (scrap) { setDraft(next); setConfirm(true); }
       else submit(next);
     }} dismissOnSave={!scrap}>
     <ReferenceField prefix={scrap ? 'SCR' : 'META'} />
-    <label>Date<input name="date" type="date" min={row.updatedAt} max={demoDate()} required defaultValue={draft.date}/></label>
+    <label>{tx.date}<input name="date" type="date" min={row.updatedAt} max={demoDate()} required defaultValue={draft.date}/></label>
     {!scrap && <>
       <label>Condition<select name="condition" defaultValue={row.condition}>
         {conditions.map(value => <option key={value}>{value}</option>)}</select></label>
-      <label>Storage location<select name="locationId" defaultValue={draft.locationId}>
+      <label>{tx.location}<select name="locationId" defaultValue={draft.locationId}>
         {activeLocations.map(loc => <option key={loc.id} value={loc.id}>{loc.code} · {loc.name}</option>)}</select></label>
     </>}
     <label className="full">{scrap ? 'Scrap reason' : 'Condition notes'}<textarea name="reason" maxLength={250} required={scrap} defaultValue={draft.reason} /></label>
@@ -112,13 +125,18 @@ const initialFilters = { query: '', form: '', category: '', grade: '', status: '
 
 export function RemnantInventory() {
   const { data } = useDemo();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const initialStatus = Object.hasOwn(statusNames, params.get('status')) ? params.get('status') : '';
-  const [state, setState] = useState(() => ({ ...initialFilters, status: initialStatus }));
+  const [savedFilters, setState] = useDraftState('remnants.filters', initialFilters);
+  const state = { ...savedFilters, status: initialStatus || savedFilters.status };
   const [page, setPage] = useState(1);
   const [detail, setDetail] = useState(null);
-  const [edit, setEdit] = useState(null);
-  const change = key => value => { setState(current => ({ ...current, [key]: value })); setPage(1); };
+  const [edit, setEdit] = useDraftState('remnants.editor', null);
+  const change = key => value => {
+    if (key === 'status' && initialStatus) setParams({}, { replace: true });
+    setState({ ...state, [key]: value });
+    setPage(1);
+  };
   const available = availableRemnants(data);
   const grouped = available.reduce((totals,row) => {
     const { unit, size } = measure(row.material);
@@ -158,15 +176,19 @@ export function RemnantInventory() {
             <label>Returned through<input type="date" min={state.from || undefined} value={state.to} onChange={event => change('to')(event.target.value)} /></label>
           </div>
         </details>
-        <div className="actions"><button onClick={() => { setState(initialFilters); setPage(1); }}>Reset filters</button></div>
+        <div className="actions"><button onClick={() => {
+          if (initialStatus) setParams({}, { replace: true });
+          setState(initialFilters);
+          setPage(1);
+        }}>Reset filters</button></div>
         {invalid ? <Notice error={invalidDate ? 'Choose a valid date range.' : 'Use positive measurements up to 50,000 mm with up to three decimals.'} /> :
           <DemoTable label="Remnants" empty="No remnants match. Record a reusable Material Return to add a piece." page={page} setPage={setPage} pageSize={data.settings.pageSize}
-            columns={['Remnant','Product','Grade / form','Dimensions / shape','Measure','Location','Condition','Source','Returned','Status','Actions']}
+            columns={['Remnant ID',tx.product,'Grade / Form','Dimensions / Shape','Usable Measure',tx.location,'Condition','Source Reference No.',tx.date,'Remnant Status','Actions']}
             rows={rows.map(row => ({ key: row.id, cells: [row.code, row.material.sku + ' · ' + row.material.name,
               row.material.material + ' · ' + formName(row.material), dimensionsLabel(row.material) + ' · ' + row.material.shape,
               displayMeasure(measure(row.material).unit,measure(row.material).size),row.location,row.condition,row.sourceReference,row.createdAt,
               <Badge>{row.status === 'available' && !available.includes(row) ? 'Unavailable' : statusNames[row.status]}</Badge>, <div className="demo-row-actions">
-                <button onClick={() => setDetail({ row })}>View details</button><button onClick={() => setDetail({ row, history: true })}>View history</button>
+                  <button className="movement-details-button" onClick={() => setDetail({ row })}>{tx.details}</button><button onClick={() => setDetail({ row, history: true })}>View history</button>
                 {row.status === 'available' && <>
                   {available.includes(row) &&
                     <Link className="button" to={'/stock-out?remnant=' + row.id}>Release</Link>}
@@ -186,10 +208,10 @@ const releaseFields = () => ({ requestId: crypto.randomUUID(), date: demoDate(),
 
 export function RemnantPosting({ action }) {
   const { data, perform } = useDemo();
-  const [params] = useSearchParams();
-  const [query, setQuery] = useState('');
-  const [ids, setIds] = useState(() => params.has('remnant') ? [params.get('remnant')] : []);
-  const [fields, setFields] = useState(releaseFields);
+  const [params, setParams] = useSearchParams();
+  const [query, setQuery, clearQuery] = useDraftState('stock-out.remnant-query', '');
+  const [ids, setIds, clearIds] = useDraftState('stock-out.remnant-ids', () => params.has('remnant') ? [params.get('remnant')] : []);
+  const [fields, setFields, clearFields] = useDraftState('stock-out.remnant-fields', releaseFields);
   const [review, setReview] = useState(null);
   const [error, setError] = useState('');
   const [busy,setBusy] = useState(false);
@@ -199,6 +221,13 @@ export function RemnantPosting({ action }) {
     matches(query,row.code,row.material.name,row.material.sku,row.material.material,row.location));
   const draft = { ...fields, ids };
   const field = name => event => setFields(current => ({ ...current, [name]:event.target.value }));
+  function discard() {
+    clearIds([]);
+    clearFields();
+    clearQuery();
+    setError('');
+    if (params.has('remnant')) setParams({ source: 'remnant' }, { replace: true });
+  }
   return <Page title="Stock Out" action={action} detail="Release specific remnant pieces without reducing full-sized stock.">
     <form className="panel stack" onSubmit={event => {
       event.preventDefault();
@@ -208,33 +237,44 @@ export function RemnantPosting({ action }) {
     }}>
       <div className="form-grid">
         <ReferenceField prefix="OUT" />
-        <label>External reference (optional)<input maxLength={120} value={fields.externalReference} onChange={field('externalReference')} /></label>
-        <label>Transaction date<input type="date" required max={demoDate()} value={fields.date} onChange={field('date')} /></label>
-        <label>Purpose or reason<input required maxLength={150} value={fields.reason} onChange={field('reason')} /></label>
+        <CustomerReference value={fields.externalReference}
+          onChange={externalReference => setFields(current => ({ ...current, externalReference }))} />
+        <label>{tx.date}<input type="date" required max={demoDate()} value={fields.date} onChange={field('date')} /></label>
+        <label>{tx.purpose}<input required maxLength={150} value={fields.reason} onChange={field('reason')} /></label>
         <label>Remarks<textarea maxLength={500} value={fields.remarks} onChange={field('remarks')} /></label>
       </div>
       <Search value={query} onChange={setQuery} placeholder="Find available remnants by ID, grade or location" />
       <p>{ids.length} selected</p>
-      <DemoTable label="Remnants to release" columns={['Select','Remnant','Material','Dimensions','Condition','Location']} rows={listed.map(row => ({
+      <DemoTable label="Remnants to release" columns={['Select','Remnant ID',tx.product,'Dimensions','Condition',tx.location]} rows={listed.map(row => ({
         key: row.id, cells: [<input type="checkbox" className="remnant-check" aria-label={'Select ' + row.code}
           disabled={(!eligible(row) || ids.length >= 100) && !ids.includes(row.id)} checked={ids.includes(row.id)}
           onChange={event => setIds(previous => event.target.checked ? [...previous,row.id] : previous.filter(item => item !== row.id))} />,
           row.code,row.material.name + ' · ' + row.material.material,dimensionsLabel(row.material),row.condition,row.location],
       }))} />
       {ids.some(id => !listed.some(item => item.id === id)) && <button type="button" onClick={() => { setQuery(''); setIds([]); }}>Clear selection</button>}
-      {!review && <Notice error={error} />}<div className="actions"><button className="primary" disabled={!ids.length}>Review posting</button></div>
+      {!review && <Notice error={error} />}<div className="actions">
+        <button type="button" onClick={discard}>Discard draft</button>
+        <button className="primary" disabled={!ids.length}>Review posting</button></div>
     </form>
-    {review && <Confirm title="Release selected remnants?" onClose={() => { setReview(null); setError(''); }} busy={busy} error={error} onConfirm={() => {
+    {review && <Confirm title="Confirm Stock Out" confirmLabel="Confirm Stock Out" backLabel="Back to Edit"
+      className="demo-modal demo-modal-wide transaction-confirm" onClose={() => { setReview(null); setError(''); }} busy={busy} error={error} onConfirm={() => {
       if (busy) return;
       setBusy(true);
       try {
-        perform(service => service.releaseRemnants(draft), 'Selected remnants released.');
-        setReview(null); setIds([]); setFields(releaseFields());
+        perform(service => service.releaseRemnants(draft), {
+          title: 'Remnant Stock Out Successful', message: 'The selected remnants have been released from inventory.',
+        });
+        setReview(null); discard();
       } catch (failure) { setError(failure.message); }
       finally { setBusy(false); }
     }}>
-      <p>{review.reference}</p>
-      <ul>{review.lines.map(line => <li key={line.id}>{line.remnantCode} · {dimensionsLabel(line.material)} · {line.location}</li>)}</ul>
+      <p>{tx.reference} {review.reference}{review.externalReference ? ' · ' + tx.external + ' ' + review.externalReference : ''}</p>
+      <p className="transaction-effect transaction-effect-out">Confirming marks the selected remnants as Released. Full-sized stock stays the same.</p>
+      <DemoTable label="Remnant Posting Summary" columns={['Remnant ID', 'SKU', tx.product, 'Dimensions', tx.location,
+        'Remnant Status Before', 'Remnants to Issue', 'Remnant Status After', tx.unit]} rows={review.lines.map(line => ({
+        key: line.id, cells: [line.remnantCode, line.material.sku, line.material.name, dimensionsLabel(line.material), line.location,
+          'Available', <MovementQuantity direction="out">{line.quantity}</MovementQuantity>, 'Released', 'Pieces'],
+      }))} />
     </Confirm>}
     <section className="panel spaced"><h2>Remnant Stock Out history</h2><EventsTable events={data.materialEvents.filter(row => row.kind === 'remnant-out').reverse()} /></section>
   </Page>;

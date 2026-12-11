@@ -11,6 +11,10 @@ import { useDemo } from './components.jsx';
 import { dashboardActivity, dashboardRange, dashboardSnapshot } from './dashboardData.js';
 import { demoDate } from './fixtures.js';
 import { displayMeasure } from './materialGeometry.js';
+import { stockQuantity } from './stockUnits.js';
+import { useDraftState } from './drafts.js';
+import { tx } from './transactionLabels.js';
+import { MovementQuantity } from './transactionPresentation.jsx';
 import './dashboard.css';
 
 const ranges = [
@@ -71,19 +75,19 @@ function Trends({ trend }) {
   const bucketTitle = row => row.from === row.to ? row.from : row.from + ' to ' + row.to;
   return <section className="panel inventory-trends">
     <div className="section-heading"><div><h2>Full-sized stock movement</h2>
-      <p className="inventory-caption">Posted pieces by {trend.period}. Historical Opening Stock and material returns are tracked in Movements.</p>
-    </div><div className="inventory-legend"><span><i />Stock In · {number(incoming)} pc</span><span><i />Stock Out · {number(outgoing)} pc</span></div></div>
+      <p className="inventory-caption">Posted quantities by {trend.period}, counted in each product’s unit. Opening Stock and returns are tracked in Movements.</p>
+    </div><div className="inventory-legend"><span><i />Stock In · {number(incoming)} units</span><span><i />Stock Out · {number(outgoing)} units</span></div></div>
     {!selected ? <p className="empty">No full-sized Stock In or Stock Out in this period.</p> : <>
       <p className="inventory-readout"><strong>{bucketTitle(selected)}</strong>
         <span>Stock In <b>{number(selected.incoming)}</b> <small>({number(selected.initial)} initial · {number(selected.other)} other)</small></span>
         <span>Stock Out <b>{number(selected.outgoing)}</b></span></p>
       <div className="inventory-trend-layout">
         <div className="inventory-scale" aria-hidden="true">{scale.map(value => <span key={value}>{number(value)}</span>)}</div>
-        <div className="inventory-trend-scroll" role="region" aria-label="Grouped stock movement chart in pieces" tabIndex={0}>
+        <div className="inventory-trend-scroll" role="region" aria-label="Grouped stock movement chart in stock units" tabIndex={0}>
           <div className="inventory-trend-bars" style={{ '--bucket-count': data.length }}>
             {data.map(row => {
-              const label = bucketTitle(row) + ' · Stock In ' + number(row.incoming) + ' pieces, including ' + number(row.initial) +
-                ' initial and ' + number(row.other) + ' other · Stock Out ' + number(row.outgoing) + ' pieces';
+              const label = bucketTitle(row) + ' · Stock In ' + number(row.incoming) + ' units, including ' + number(row.initial) +
+                ' initial and ' + number(row.other) + ' other · Stock Out ' + number(row.outgoing) + ' units';
               return <div key={row.from} className="inventory-trend-bucket" role="img" tabIndex={0} aria-label={label}
                 onMouseEnter={() => setHovered(row.from)} onMouseLeave={() => setHovered(null)}
                 onFocus={() => setFocused(row.from)} onBlur={() => setFocused(null)}>
@@ -108,10 +112,10 @@ function StockAlerts({ alerts, locations }) {
       <Link to={healthPath('Out of Stock')}>View out of stock</Link><Link to={healthPath('Low Stock')}>View low stock</Link>
     </div></div>
     <Table label="Stock alerts" empty="No active products require a stock alert."
-      columns={['Product', 'Full-sized pieces', 'Reorder at', 'Storage locations', 'Status', 'Action']}
+      columns={[tx.product, 'Full-Sized Quantity', 'Reorder Level', 'Storage Locations', 'Stock Status', 'Actions']}
       rows={alerts.slice(0, 6).map(row => ({
         key: row.id,
-        cells: [<><strong>{row.sku}</strong><small>{row.name}</small></>, number(row.quantity), number(row.reorder_level),
+        cells: [<><strong>{row.sku}</strong><small>{row.name}</small></>, stockQuantity(row, row.quantity), number(row.reorder_level),
           row.places || 'No active location', <Badge>{row.status}</Badge>,
           <Link className="button inventory-receive" to={'/stock-in?product=' + row.id +
             (activeLocations.has(row.location_id) ? '&location=' + row.location_id : '')}>Receive Stock</Link>],
@@ -120,20 +124,23 @@ function StockAlerts({ alerts, locations }) {
 }
 
 function RecentActivity({ recent }) {
-  return <section className="panel inventory-recent">
+  return <section className="panel inventory-recent transaction-table">
     <div className="section-heading"><h2>Recent inventory activity</h2><Link to="/movements">View All Movements</Link></div>
     <Table label="Recent inventory activity" empty="No inventory transactions in this period."
-      columns={['Date', 'Reference', 'Transaction', 'Product', 'Remnant ID', 'Quantity or measure', 'Storage location', 'Status']}
+      columns={[tx.date, tx.reference, tx.type, tx.product, 'Remnant ID', tx.quantity, tx.location, 'Status']}
       rows={recent.map(row => {
         const Icon = activityIcons[row.tone];
         const amounts = measureList(row.measures.filter(([unit]) => unit !== 'piece'));
-        const quantity = row.pieces ? number(row.pieces) + ' pc' : measureList(row.measures.filter(([unit]) => unit === 'piece'));
+        const quantity = row.quantities?.length ? row.quantities.map(item => stockQuantity(item, item.quantity)).join(' · ') :
+          row.pieces ? number(row.pieces) + ' pc' : measureList(row.measures.filter(([unit]) => unit === 'piece'));
+        const movement = [quantity, amounts].filter(Boolean).join(' · ');
         return { key: row.key, cells: [
           row.date, row.reference, <span className={'inventory-activity-type inventory-tone-' + row.tone}>
             <span className="inventory-icon"><Icon size={17} aria-hidden="true" /></span>
             <span>{row.type}{row.detail && <small>{row.detail}</small>}</span>
           </span>, row.product || '—', <span title={row.remnants.join(', ')}>{listSummary(row.remnants) || '—'}</span>,
-          [quantity, amounts].filter(Boolean).join(' · ') || '—', <span title={row.location.join(', ')}>{listSummary(row.location) || '—'}</span>,
+          movement ? <MovementQuantity direction={['navy', 'healthy'].includes(row.tone) ? 'in' : 'out'}>{movement}</MovementQuantity> : '—',
+          <span title={row.location.join(', ')}>{listSummary(row.location) || '—'}</span>,
           <span className="inventory-posted">Posted</span>,
         ] };
       })} />
@@ -141,12 +148,13 @@ function RecentActivity({ recent }) {
 }
 
 function RecentReturns({ returns }) {
-  return <section className="panel inventory-recent">
+  return <section className="panel inventory-recent transaction-table">
     <div className="section-heading"><h2>Recent material returns</h2><Link to="/returns">View All Returns</Link></div>
     <Table label="Recent material returns" empty="No material returns in this period."
-      columns={['Date', 'Return reference', 'Original Stock Out', 'Product', 'Return condition', 'Usable material returned', 'Created remnants']}
+      columns={[tx.date, tx.reference, 'Source Stock Out', tx.product, tx.type, 'Quantity Returned', 'Remnants Created']}
       rows={returns.map(row => ({ key: row.id, cells: [
-        row.date, row.reference, row.sourceReference, row.material?.sku, row.label, measureList(row.returned) || '—',
+        row.date, row.reference, row.sourceReference, row.material?.sku, row.label,
+        row.returned.map(([unit, size]) => unit === 'piece' && !row.parentId ? stockQuantity(row.material, size) : displayMeasure(unit, size)).join(' · ') || '—',
         <span title={row.remnantCodes.join(', ')}>{listSummary(row.remnantCodes) || '—'}</span>,
       ] }))} />
   </section>;
@@ -169,14 +177,14 @@ function MeasurementWarnings({ invalid }) {
 export function Dashboard() {
   const { data } = useDemo();
   const today = demoDate();
-  const [preset, setPreset] = useState('week');
-  const [dates, setDates] = useState(() => ({ from: dashboardRange('week', data).from, to: today }));
+  const [preset, setPreset] = useDraftState('dashboard.range', 'week');
+  const [dates, setDates] = useDraftState('dashboard.dates', () => ({ from: dashboardRange('week', data).from, to: today }));
   const snapshot = useMemo(() => dashboardSnapshot(data), [data]);
   const range = useMemo(() => dashboardRange(preset, data, dates, today), [data, dates, preset, today]);
   const activity = useMemo(() => dashboardActivity(data, range), [data, range]);
   const cards = [
     ['Registered products', number(snapshot.registered), 'Active and inactive', 'navy', '/products'],
-    ['Available full-sized pieces', number(snapshot.fullPieces), 'Across active locations', 'navy', '/inventory?tab=full&status=Available'],
+    ['Available full-sized units', number(snapshot.fullPieces), 'Counted in each product’s unit', 'navy', '/inventory?tab=full&status=Available'],
     ['Low-stock products', number(snapshot.health[1].count), 'At or below reorder', 'low', healthPath('Low Stock')],
     ['Out-of-stock products', number(snapshot.health[2].count), 'Active products with zero stock', 'critical', healthPath('Out of Stock')],
     ['Available remnant pieces', number(snapshot.remnantCount), 'Individually tracked pieces', 'healthy', '/remnants?status=available'],
@@ -224,7 +232,7 @@ export function Dashboard() {
     <div className="inventory-overview">
       <StockAlerts alerts={snapshot.alerts} locations={snapshot.locations} />
       <section className="panel inventory-locations"><h2>Storage locations</h2>
-        <Table label="Storage locations overview" empty="No active storage locations." columns={['Location', 'Full-sized', 'Remnants', 'Products']}
+        <Table label="Storage locations overview" empty="No active storage locations." columns={[tx.location, 'Full-Sized Units', 'Remnants', 'Products']}
           rows={snapshot.locations.map(row => ({ key: row.id, cells: [
             <Link to={'/inventory?location=' + row.id}>{row.name}</Link>, number(row.pieces), number(row.remnants), number(row.stocked),
           ] }))} />

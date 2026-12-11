@@ -2,6 +2,8 @@ import { useRef, useState } from 'react';
 import { Confirm, Notice, Page } from '../ui.jsx';
 import { DemoTable, Modal, ReferenceField, Specs, useDemo } from './components.jsx';
 import { demoAdmin } from './fixtures.js';
+import { clearDrafts, useDraftState } from './drafts.js';
+import { tx } from './transactionLabels.js';
 
 const importTypes = {
   products: { label: 'Product Master', sheet: 'Products', headers: ['sku','name','category','length_mm','width_mm','thickness_mm'],
@@ -22,13 +24,13 @@ function downloadSample(type) {
 
 export function Import() {
   const { data, perform } = useDemo();
-  const [kind, setKind] = useState('products');
-  const [file, setFile] = useState('');
-  const [preview, setPreview] = useState(false);
+  const [kind, setKind] = useDraftState('import.kind', 'products');
+  const [file, setFile, clearFile] = useDraftState('import.filename', '');
+  const [preview, setPreview, clearPreview] = useDraftState('import.preview', false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState('');
   const [drag, setDrag] = useState(false);
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId, clearRequest] = useDraftState('import.request', () => crypto.randomUUID());
   const input = useRef(null);
   const type = importTypes[kind];
   function select(candidate) {
@@ -40,6 +42,7 @@ export function Import() {
       setError('Select an .xlsx workbook to try the import workflow.');
       return;
     }
+    setRequestId(requestId);
     setFile(candidate.name);
   }
   return <Page title="Excel Import" detail="Preview the workbook workflow using illustrative rows."
@@ -73,14 +76,16 @@ export function Import() {
         <div className="actions"><button className="primary" onClick={() => setConfirm(true)}>Review simulated import</button></div>
       </section>}
       <section className="panel"><h2>Import history</h2>
-        <DemoTable label="Demo import history" columns={['Date','Reference','File','Type','Status']} rows={data.imports.map(row =>
+        <DemoTable label="Demo import history" columns={[tx.date,tx.reference,'File','Import Type','Status']} rows={data.imports.map(row =>
           ({ key:row.id,cells:[row.date,row.reference || '—',row.file,importTypes[row.kind]?.label || row.kind,'Simulated'] }))} />
       </section>
     </div>
     {confirm && <Confirm title="Record simulated import?" error={error} onClose={() => { setConfirm(false); setError(''); }} onConfirm={() => {
       try {
-        perform(service => service.recordImport({ file,kind,requestId }), 'Simulation recorded in demo import history.');
-        setConfirm(false); setPreview(false); setFile(''); setRequestId(crypto.randomUUID());
+        perform(service => service.recordImport({ file,kind,requestId }), {
+          title: 'Import Simulation Successful', message: file + ' was recorded in demo import history.',
+        });
+      setConfirm(false); clearPreview(); clearFile(); clearRequest();
       } catch (failure) { setError(failure.message); }
     }}><ReferenceField prefix="IMP" /><p>This records the workflow in demo history. Workbook contents and inventory balances are unaffected.</p></Confirm>}
   </Page>;
@@ -88,6 +93,7 @@ export function Import() {
 
 export function Settings() {
   const { data, perform } = useDemo();
+  const [preferences, setPreferences, clearPreferences] = useDraftState('settings.preferences', null);
   const [reset, setReset] = useState(false);
   const [placeholder, setPlaceholder] = useState('');
   return <Page title="Settings">
@@ -99,12 +105,17 @@ export function Settings() {
       <form className="panel stack" onSubmit={event => {
         event.preventDefault();
         const fields=Object.fromEntries(new FormData(event.currentTarget));
-        perform(service => service.saveSettings({ company:fields.company.trim(),pageSize:Number(fields.pageSize) }), 'Demo preferences saved.');
+        perform(service => service.saveSettings({ company:fields.company.trim(),pageSize:Number(fields.pageSize) }), {
+          title: 'Settings Update Successful', message: 'Your demo preferences were saved.',
+        });
+        clearPreferences();
       }} key={data.settings.company + ':' + data.settings.pageSize}>
         <h2>Company and inventory preferences</h2>
         <div className="form-grid">
-          <label>Company name<input name="company" required maxLength={120} pattern=".*\S.*" defaultValue={data.settings.company} /></label>
-          <label>Rows per page<select name="pageSize" defaultValue={data.settings.pageSize}><option>5</option><option>10</option><option>25</option></select></label>
+          <label>Company name<input name="company" required maxLength={120} pattern=".*\S.*" value={preferences?.company ?? data.settings.company}
+            onChange={event => setPreferences(current => ({ ...current, company: event.target.value }))} /></label>
+          <label>Rows per page<select name="pageSize" value={preferences?.pageSize ?? data.settings.pageSize}
+            onChange={event => setPreferences(current => ({ ...current, pageSize: event.target.value }))}><option>5</option><option>10</option><option>25</option></select></label>
           <label>Stock unit<input readOnly value={data.settings.pieces} /></label>
           <label>Time zone<input readOnly value={data.settings.timeZone} /></label>
         </div>
@@ -117,7 +128,9 @@ export function Settings() {
       <p>This panel previews where account controls will appear when backend integration resumes.</p>
     </Modal>}
     {reset && <Confirm title="Reset demo data?" onClose={() => setReset(false)} onConfirm={() => {
-      perform(service => service.reset(), 'Demo data restored.');
+      perform(service => service.reset(), { title: 'Demo Data Reset Successful', message: 'The original sample records were restored.' });
+      clearDrafts();
+      clearPreferences();
       setReset(false);
     }}><p>All simulated changes in this browser will be replaced with the original sample records.</p></Confirm>}
   </Page>;

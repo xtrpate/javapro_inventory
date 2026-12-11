@@ -1,6 +1,8 @@
 import { demoDate } from './fixtures.js';
 import { measuredRemnant } from './materialGeometry.js';
 import { availableRemnants, balancesFor, labelFor, pieceQuantity, receiptTypes, stockRows } from './service.js';
+import { stockUnit } from './stockUnits.js';
+import { tx } from './transactionLabels.js';
 
 export const stockHealth = [
   { label: 'Healthy stock', status: 'In Stock', tone: 'healthy' },
@@ -15,6 +17,8 @@ const iso = date => date.toISOString().slice(0, 10);
 const validDate = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && at(value).toJSON()?.slice(0, 10) === value;
 const shift = (value, days) => iso(new Date(at(value).getTime() + days * day));
 const sumPieces = rows => rows.reduce((sum, row) => sum + (pieceQuantity(row.quantity) ?? 0), 0);
+const quantitiesByUnit = rows => [...Map.groupBy(rows, row => stockUnit(row.material).id)]
+  .map(([unit, lines]) => ({ unit, quantity: sumPieces(lines) }));
 const unique = values => [...new Set(values.filter(Boolean))];
 const withPercent = (groups, total) => groups.map(group => ({ ...group, percent: total ? group.count * 100 / total : 0 }));
 
@@ -141,7 +145,8 @@ export function dashboardActivity(data, range) {
       activity: { key: 'return-' + row.id, date: row.date, reference: row.reference, type: kind,
         tone: row.kind === 'scrap' ? 'critical' : row.kind === 'consumed' ? 'neutral' : 'healthy',
         product: row.material?.sku, remnants: unique([...remnantCodes, row.parentCode]),
-        pieces: sumPieces(usable), measures: returned.length ? returned : amountsFor(dispositions),
+        pieces: sumPieces(usable), quantities: row.parentId || row.kind === 'reusable' ? [] : quantitiesByUnit(usable),
+        measures: returned.length ? returned : amountsFor(dispositions),
         location: unique(usable.length ? usable.map(event => lineLocation(data, event)) : [lineLocation(data, row)]),
         detail: unique(dispositions.map(event => ({ scrap: 'Scrap', consumed: 'Consumption', loss: 'Cutting loss' })[event.kind])).join(' · '),
       } };
@@ -149,9 +154,10 @@ export function dashboardActivity(data, range) {
   const activity = [
     ...movements.filter(row => ['opening', 'in', 'out'].includes(row.kind)).map(row => ({
       key: 'movement-' + row.id, date: row.date, reference: row.reference,
-      type: row.kind === 'opening' ? 'Historical Opening Stock' : row.kind === 'out' ? 'Stock Out — Full-sized' :
+      type: row.kind === 'opening' ? 'Historical Opening Stock' : row.kind === 'out' ? tx.fullOut :
         receiptTypes[row.receiptType] ? 'Stock In — ' + receiptTypes[row.receiptType] : 'Stock In',
-      tone: row.kind === 'out' ? 'outgoing' : 'navy', pieces: sumPieces(row.lines), measures: [], remnants: [],
+      tone: row.kind === 'out' ? 'outgoing' : 'navy', pieces: sumPieces(row.lines), quantities: quantitiesByUnit(row.lines),
+      measures: [], remnants: [],
       product: unique(row.lines.map(line => lineProduct(data, line))).join(', '),
       location: unique(row.lines.map(line => lineLocation(data, line))),
     })),
@@ -172,8 +178,8 @@ export function dashboardActivity(data, range) {
   return {
     trend: movementTrend(movements, range), recent: activity.slice(0, 8), returns: returns.slice(0, 5),
     remnantMetrics: [
-      ['Remnants created', events.filter(row => row.kind === 'remnant-return').length],
-      ['Remnants released', remnantIssues.reduce((sum, row) => sum + sumPieces(row.lines ?? []), 0)],
+      ['Remnants Created', events.filter(row => row.kind === 'remnant-return').length],
+      ['Remnants Issued', remnantIssues.reduce((sum, row) => sum + sumPieces(row.lines ?? []), 0)],
       ['Remnants returned unchanged', events.filter(row => row.kind === 'unused-return' && row.remnantId).length],
       ['Child remnants created', events.filter(row => row.kind === 'remnant-return' && row.parentId).length],
       ['Remnants scrapped', events.filter(row => row.kind === 'inventory-scrap' || row.kind === 'scrap' && row.balance === 'Scrapped').length],

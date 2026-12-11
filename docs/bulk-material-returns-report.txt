@@ -1,0 +1,61 @@
+JAVAPRO INVENTORY — BULK MATERIAL RETURNS
+Implementation report | 11 December 2026
+
+Workflow
+
+Material Returns now opens a centered issued-piece selector after a Stock Out reference and line are selected. The selector shows the original product and location, issued quantity, previous accounting, and remaining allowance. It renders 20 checkboxes per page. Select All applies to every eligible piece across all pages. Clear Selection resets the quantity, and Cancel preserves the previous selection.
+
+Typing a whole-number quantity keeps eligible selections where possible and fills the remaining slots in ascending order. Checking or unchecking a piece updates the quantity and the remaining eligible count. Identifiers represent positions within a Stock Out line. Interchangeable products use them for accounting, and individually tracked pieces require physical verification when selected as a group.
+
+Whole and measured returns
+
+Suitable, unused components and full-sized materials are restored to the chosen active storage location under their original SKU. For example, issuing 20 bearings from 30 leaves 10 on hand. Returning five unused bearings brings stock to 15 and leaves 15 pieces outstanding on the original Stock Out line. The review displays the destination and the recorded stock before and after, and the centered success dialog reports the actual posting.
+
+Partially used tracked pieces have separate expandable editors for dimensions, geometry, material condition, and destination. The ledger preserves each piece's remaining allowance and records its own new remnant identifiers. The resulting remnants retain their source Stock Out reference and original piece lineage. The original full-sized balance is unaffected by measured remnant creation. Scrap and consumption are tracked as dispositions.
+
+One successful group creates one incremental RET reference. The centralized prototype service commits the return, movements, and any balance or remnant updates together. Existing single-piece records and drafts remain readable without clearing LocalStorage. The shared state feeds Main Inventory, Dashboard, Product Search, Movements, Material Returns, Reports, and Remnant Inventory. Stock Movement reports show full-stock restorations as material returns with the recorded historical balances.
+
+Validation
+
+- Requires at least one eligible whole piece and rejects invalid, oversized, duplicate, or out-of-range selections.
+- Checks the source reference and line, original product, transaction date, return condition, and applicable storage location.
+- Rejects already-accounted pieces where their allowance is exhausted. Partially accounted tracked pieces can be reconciled only against their remaining allowance and cannot be returned as fully unused.
+- Requires valid measured details for each applicable piece and preserves the existing dimension, geometry, and conservation rules.
+- Rechecks the current ledger at posting. A stale or invalid piece prevents the whole posting. Repeated confirmation is deduplicated by the existing request ID mechanism.
+- Warns before discarding an edited form or changing the source of a selected or edited piece.
+
+Files created
+
+- frontend/src/prototype/IssuedPiecesSelectionModal.jsx
+- frontend/src/prototype/pieceRanges.js
+- frontend/test/bulk-returns.test.js
+- docs/bulk-material-returns-report.txt
+
+Files updated
+
+- frontend/src/prototype/materialLedger.js
+- frontend/src/prototype/materialReturns.jsx
+- frontend/src/prototype/movements.jsx
+- frontend/src/prototype/prototype.css
+- frontend/src/prototype/SuccessModal.jsx
+- frontend/src/prototype/summary.jsx
+- frontend/test/prototype.spec.js
+
+Automated verification
+
+- 16 frontend unit and service tests passed. Coverage includes restoring five bearings, rejecting invalid postings atomically, returning three unused tracked sheets, preserving independent geometry and lineage for two measured pieces, and storing large selections as compact ranges.
+- 14 Playwright prototype tests passed across desktop, tablet, and mobile. An additional 22 browser variants were intentionally skipped by per-test viewport rules. The browser checks covered quantity and checkbox synchronization, cancellation, excessive quantities, disabling previously returned pieces, deduplication, persistence after reload, two differently measured sheets, and mobile pagination and Select All on an issue of one million pieces.
+- Frontend lint, prototype and production builds, and Git whitespace checks passed.
+
+Manual verification in an isolated prototype browser profile
+
+1. In Stock Out, issue 20 bearings from a balance of 30. In Material Returns, open that issue line and choose Select Issued Pieces.
+2. Check pieces 2, 4, and 7 and verify the quantity shows 3. Confirm the selection, reopen it, enter 10, and press Cancel. The form should still show three selected pieces.
+3. Reopen the selector and try 21. The validation should prevent confirmation. Enter 5, confirm, and review. Verify stock before is 10, five pieces will be returned, and stock after is 15.
+4. Confirm the posting. Check the single RET reference, the centered success dialog, and the 15 remaining returnable pieces. Reload and verify that the posted pieces are disabled when reopening the source. Check the updated balance in Inventory and the return in Movements.
+5. Post an issue of at least three geometry-tracked full-sized sheets. Return three unused sheets and confirm physical verification. For a separate issue, choose two partially used sheets, enter different valid measurements, and verify the two resulting remnant records carry their own dimensions and IDs.
+
+Limits
+
+- Each grouped return covers one Stock Out line and one return condition. Use separate groups for mixed conditions.
+- Individually measured returns support up to 50 issued pieces per posting. Whole-piece returns can select all eligible issued pieces together.

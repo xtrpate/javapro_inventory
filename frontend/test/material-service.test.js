@@ -166,10 +166,32 @@ test('refreshes stale writers and keeps incompatible local data intact', () => {
   assert.equal(first.post(movement('in', 1)).reference, 'IN-000001');
   assert.equal(second.post(movement('in', 1)).reference, 'IN-000002');
   assert.equal(first.post(movement('out', 31)).reference, 'OUT-000001');
-  assert.throws(() => second.post(movement('out', 2)), /only 1 pieces/);
+  assert.throws(() => second.post(movement('out', 2)), /only 1 piece available/);
   const invalid = JSON.stringify({ ...createFixtures(), remnants: [null] });
   const corrupt = memoryStorage(invalid);
   const safe = createDemoService(corrupt);
   assert.equal(safe.post(movement('in', 1)).persisted, false);
   assert.equal(corrupt.getItem(), invalid);
+});
+
+test('creates product and opening boxes atomically and protects the posted unit', () => {
+  const storage = memoryStorage();
+  let service = createDemoService(storage);
+  const original = service.getSnapshot();
+  const draft = { sku: 'BOX-BOLTS', name: 'Box of hex bolts', category_id: 4, location_id: 4,
+    reorder_level: 2, active: true, unit: 'boxes', initial_quantity: 3 };
+  assert.throws(() => service.save('products', draft), /quantity per box/);
+  assert.throws(() => service.save('products', { ...draft, quantity_per_box: 100, initial_quantity: '1.5' }), /whole starting quantity/);
+  assert.deepEqual(service.getSnapshot(), original);
+  assert.equal(storage.getItem(), null);
+  assert.equal(service.save('products', { ...draft, quantity_per_box: 100 }).reference, 'IN-000001');
+  service = createDemoService(storage);
+  const product = service.getSnapshot().products.at(-1);
+  assert.equal(product.unit, 'boxes');
+  assert.equal(product.quantity_per_box, 100);
+  assert.equal(product.initial_quantity, undefined);
+  assert.equal(stock(service, product.id, 4), 3);
+  assert.equal(service.getSnapshot().movements.at(-1).receiptType, 'initial');
+  assert.throws(() => service.save('products', { ...product, quantity_per_box: 200 }), /fixed after a stock movement/);
+  assert.throws(() => service.save('products', { ...product, initial_quantity: 4 }), /use stock in/i);
 });

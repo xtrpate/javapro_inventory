@@ -86,6 +86,7 @@ export function snapshotMaterial(row) {
   return {
     product_id: row.product_id ?? row.id, sku: row.sku, name: row.name, material: row.material || '',
     category_id: row.category_id, form: row.form || 'other', tracking: row.tracking === true,
+    unit: row.unit ?? 'pieces', quantity_per_box: row.quantity_per_box ?? null,
     ...Object.fromEntries(Object.keys(measurements).map(key => [key, row[key] ?? null])),
     shape: row.shape || (materialForms[row.form]?.planar ? 'rectangle' : 'linear'),
     usable_length_mm: row.usable_length_mm ?? null, usable_width_mm: row.usable_width_mm ?? null,

@@ -2,6 +2,7 @@ import { createFixtures, demoDate } from './fixtures.js';
 import { migrateMaterialProduct, snapshotMaterial, textField, validateProductMaterial } from './materialGeometry.js';
 import { prepareMaterialReturn, prepareRemnantIssue, transactionFields, updateRemnant } from './materialLedger.js';
 import { reconcileReferences, transactionReference } from './referenceNumbers.js';
+import { findStockUnit, stockQuantity, stockUnit } from './stockUnits.js';
 
 export const storageKey = 'javapro.inventory.prototype.v1';
 export const receiptTypes = { initial: 'Initial Inventory', delivery: 'New Delivery', other: 'Other Receipt' };
@@ -77,7 +78,7 @@ export function createDemoService(storage) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    save(collection, record) {
+    save(collection, { initial_quantity: initialQuantity, ...record }) {
       refresh();
       const records = data[collection];
       const key = { products: 'sku', categories: 'name', locations: 'code', users: 'username' }[collection];
@@ -87,37 +88,59 @@ export function createDemoService(storage) {
         throw new Error('This ' + key + ' already exists.');
       }
       let extra = {};
+      let starting = 0;
       if (collection === 'products') {
         const existing = record.id ? records.find(row => row.id === record.id) : null;
+        const unit = record.unit == null ? stockUnit(existing) : findStockUnit(record.unit);
+        if (!unit) throw new Error('Select a unit from the Unit list.');
+        const perBox = unit.id === 'boxes' ? pieceQuantity(record.quantity_per_box) : null;
+        if (unit.id === 'boxes' && (!perBox || perBox > 2147483647)) throw new Error('Enter a positive whole quantity per box.');
+        if (unit.id === 'boxes' && record.tracking) throw new Error('Remnant tracking is available for individually counted material.');
+        if (existing && (stockUnit(existing).id !== unit.id || (existing.quantity_per_box ?? null) !== perBox) &&
+            data.movements.some(movement => movement.lines.some(line => line.product_id === existing.id))) {
+          throw new Error('The unit and quantity per box are fixed after a stock movement is recorded.');
+        }
+        starting = initialQuantity === '' || initialQuantity == null ? 0 : pieceQuantity(initialQuantity);
+        if (starting === null || starting > 2147483647 || (existing && starting)) {
+          throw new Error(existing ? 'Use Stock In or Stock Out to change an existing balance.' : 'Enter a whole starting quantity from 0 to 2,147,483,647.');
+        }
         const category = data.categories.find(row => row.id === Number(record.category_id) && (row.active || existing?.category_id === row.id));
         const location = data.locations.find(row => row.id === Number(record.location_id) && (row.active || existing?.location_id === row.id));
         if (!category || !location) throw new Error('Select a valid category and default storage location.');
         const reorder = Number(record.reorder_level);
         if (!/^\d{1,10}$/.test(String(record.reorder_level ?? '')) || reorder > 2147483647) {
-          throw new Error('Enter a valid whole-piece reorder level.');
+          throw new Error('Enter a valid whole-number reorder level.');
         }
         extra = {
           ...validateProductMaterial(record),
           category_id: category.id,
           location_id: location.id,
           reorder_level: reorder,
+          unit: unit.id,
+          quantity_per_box: perBox,
           description: textField(record.description, 'notes', 500),
         };
       }
       const next = { ...record, ...extra, name, [key]: value, id: record.id || nextId(records) };
-      return commit({ ...data, [collection]: record.id
+      const updated = { ...data, [collection]: record.id
         ? records.map(row => row.id === record.id ? next : row)
-        : [...records, next] });
+        : [...records, next] };
+      if (!starting) return commit(updated);
+      const movement = prepareMovement(updated, { kind: 'in', receiptType: 'initial', date: demoDate(),
+        requestId: crypto.randomUUID(), remarks: 'Starting quantity recorded in Product Master.',
+        lines: [{ product_id: next.id, location_id: next.location_id, quantity: starting }],
+      });
+      return { reference: movement.reference, movement, persisted: commit({ ...updated, movements: [...data.movements, movement] }) };
     },
     post(draft) {
       refresh();
       const movement = prepareMovement(data, draft);
-      return { reference: movement.reference, persisted: commit({ ...data, movements: [...data.movements, movement] }) };
+      return { reference: movement.reference, movement, persisted: commit({ ...data, movements: [...data.movements, movement] }) };
     },
     releaseRemnants(draft) {
       refresh();
       const change = prepareRemnantIssue(data, draft);
-      return { reference: change.issue.reference, persisted: commit({ ...data, remnants: change.remnants,
+      return { reference: change.issue.reference, issue: change.issue, persisted: commit({ ...data, remnants: change.remnants,
         remnantIssues: [...data.remnantIssues, change.issue], materialEvents: [...data.materialEvents, ...change.movements] }) };
     },
     returnMaterial(draft) {
@@ -125,13 +148,15 @@ export function createDemoService(storage) {
       const change = previewMaterialReturn(data, draft);
       const movements = change.restore ? [...data.movements, { ...change.posted,
         id: nextId(data.movements), kind: 'return-unused-full', lines: [change.restore] }] : data.movements;
-      return { reference: change.posted.reference, persisted: commit({ ...data, movements, remnants: change.remnants,
+      const created = change.remnants.filter(row => change.posted.childIds.includes(row.id));
+      return { reference: change.posted.reference, returned: change.posted, events: change.movements, created,
+        persisted: commit({ ...data, movements, remnants: change.remnants,
         returns: [...data.returns, change.posted], materialEvents: [...data.materialEvents, ...change.movements] }) };
     },
     changeRemnant(id, draft) {
       refresh();
       const change = updateRemnant(data, id, draft);
-      return { reference: change.movement.reference, persisted: commit({ ...data, remnants: change.remnants,
+      return { reference: change.movement.reference, event: change.movement, persisted: commit({ ...data, remnants: change.remnants,
         materialEvents: [...data.materialEvents, change.movement] }) };
     },
     recordImport(record) {
@@ -209,7 +234,7 @@ export function prepareMovement(data, draft) {
     if (receiptType === 'initial' && balances.has(key)) throw new Error(product.sku + ' already has a movement at this location. Initial Inventory is only for a first posting.');
     const previous = availableAt(balances, productId, locationId);
     const balance = previous + (kind === 'out' ? -quantity : quantity);
-    if (balance < 0) throw new Error(product.sku + ' has only ' + previous + ' pieces available at ' + location.name + '.');
+    if (balance < 0) throw new Error(product.sku + ' has only ' + stockQuantity(product, previous) + ' available at ' + location.name + '.');
     if (balance > 2147483647) throw new Error('The resulting balance exceeds the supported quantity.');
     return { product_id: productId, location_id: locationId, location: location.name, quantity, previous, balance,
       material: snapshotMaterial(product) };
