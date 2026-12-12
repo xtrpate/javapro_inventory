@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
 import { balanceVersion, lockStockProducts, maxMovementQuantity, movementRequestId, writeMovement } from './movements.js';
-import { field, HttpError, integer, recordId, requestFields } from './validation.js';
+import { field, HttpError, integer, queryFields, recordId, requestFields } from './validation.js';
 import { productUnits } from '../../shared/product-validation.js';
 import { remnantGeometry } from '../../shared/remnant-geometry.js';
 import { canCreateRemnant, createRemnant } from './remnants.js';
@@ -224,6 +224,7 @@ async function postReturn(input, actor) {
 export function materialReturnsRouter() {
   const router = Router();
   router.get('/material-returns/sources', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'status', 'page']);
     const q = field(req.query.q, 'Search', 120, { optional: true });
     const page = asPage(req.query.page);
     const status = req.query.status ?? '';
@@ -256,6 +257,7 @@ export function materialReturnsRouter() {
       canPost, canCreateRemnant: canPost && await canCreateRemnant() });
   });
   router.get('/material-returns', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'type', 'page']);
     const page = asPage(req.query.page);
     const q = field(req.query.q, 'Search', 120, { optional: true });
     const type = req.query.type ?? '';

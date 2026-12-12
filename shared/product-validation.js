@@ -23,6 +23,18 @@ export const productForms = [
   ['other', 'Other', dimensionKeys],
 ].map(([id, name, fields, planar = false]) => ({ id, name, fields, planar }));
 
+export function catalogueMaterialForm(value) {
+  return productForms.find(form => form.id === value || form.name === value);
+}
+
+export function catalogueGeometryError(form, tracking, grade, dimensions, previous = null) {
+  const canonical = catalogueMaterialForm(form)?.id;
+  if (canonical && canonical !== form && previous?.material_form === form && !tracking) {
+    return geometryError(canonical, false, grade, dimensions, { ...previous, material_form: canonical });
+  }
+  return geometryError(form, tracking, grade, dimensions, previous);
+}
+
 export function dimensionLabel(form, key) {
   if (form === 'angle_bar' && key === 'width_mm') return 'First leg';
   if (form === 'round_pipe' && key === 'diameter_mm') return 'Outside diameter';

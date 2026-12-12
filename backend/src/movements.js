@@ -8,6 +8,7 @@ import { geometryError, productUnits as receiptUnits, sameDecimal } from '../../
 // individual postings within the common positive range supported by both.
 export const maxMovementQuantity = 2147483647;
 const maxBalance = 4294967295;
+const maxBalanceVersion = 18446744073709551615n;
 const maxTrackedUnitsPerMovement = 10000;
 const issueDimensions = ['length_mm', 'width_mm', 'height_mm', 'diameter_mm', 'thickness_mm', 'wall_thickness_mm', 'second_leg_mm'];
 const kinds = ['opening', 'in', 'out'];
@@ -20,7 +21,7 @@ export const adjustmentReasons = ['Physical count surplus', 'Physical count shor
   'Warehouse material disposal', 'Other inventory correction'];
 
 export function balanceVersion(value) {
-  if (typeof value !== 'string' || !/^\d{1,20}$/.test(value) || BigInt(value) > 18446744073709551615n) {
+  if (typeof value !== 'string' || !/^\d{1,20}$/.test(value) || BigInt(value) > maxBalanceVersion) {
     throw new HttpError(400, 'Refresh the balances before reviewing this transaction.');
   }
   return BigInt(value).toString();
@@ -73,9 +74,8 @@ export function productMovementInput(productId, body) {
 }
 
 export function openingDate(value) {
-  const date = new Date(value + 'T00:00:00Z');
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ||
+  const date = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + 'T00:00:00Z') : null;
+  if (!date || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value ||
       date.getUTCFullYear() < 1000 || value > singaporeDate.format(new Date())) {
     throw new HttpError(400, 'Enter a valid opening date on or before today.');
   }
@@ -234,6 +234,9 @@ async function applyLine(connection, movementId, line, kind, remainingTrackedUni
   if ((line.expectedQuantity != null && before !== line.expectedQuantity) ||
       (line.expectedVersion != null && versionBefore !== line.expectedVersion)) {
     throw new HttpError(409, 'Stock has changed since review. Refresh the balance and review the transaction again.');
+  }
+  if (BigInt(versionBefore) === maxBalanceVersion) {
+    throw new HttpError(409, 'The stock balance version limit has been reached. Contact the inventory administrator.');
   }
   const versionAfter = (BigInt(versionBefore) + 1n).toString();
   const hasMovementBefore = Boolean(balance.has_movement);

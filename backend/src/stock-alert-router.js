@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
-import { HttpError, integer, recordId, requestFields } from './validation.js';
+import { HttpError, integer, queryFields, recordId, requestFields } from './validation.js';
 import { alertWritesAvailable, markAlertRead, markAllAlertsRead, reconcileStockAlerts, stockAlertClassification } from './stock-alerts.js';
 
 const episodeColumns = `a.id,a.product_id,a.alert_type,a.revision,a.opened_at,a.last_changed_at,a.resolved_at,p.sku,p.name,
@@ -25,6 +25,7 @@ export function stockAlertRouter() {
     res.json({ active: Number(row.active), resolved: Number(row.resolved), unread: Number(row.unread) });
   });
   router.get('/stock-alerts', authenticate, async (req, res) => {
+    queryFields(req.query, ['status', 'page']);
     const filter = req.query.status ?? '';
     if (!['', 'active', 'resolved'].includes(filter)) throw new HttpError(400, 'Select a valid notification status.');
     const page = integer(req.query.page ?? 1, 'Page', { max: 100000 });

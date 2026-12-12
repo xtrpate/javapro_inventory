@@ -1,5 +1,5 @@
 import { withConnection } from './db.js';
-import { HttpError, field, integer, requestFields } from './validation.js';
+import { HttpError, field, integer, queryFields } from './validation.js';
 import { inventoryQuery, lifecycleQuery, movementQuery, reconciliationQuery, remnantQuery,
   returnQuery, synchronizationQuery } from './report-queries.js';
 import { reportChoices, reportFilterLabels, reports, reportExportLimit, reportPrintLimit } from '../../shared/inventory-reports.js';
@@ -20,8 +20,8 @@ const totalsColumns = {
 const datePattern = /^(?:19\d{2}|[2-9]\d{3})-\d{2}-\d{2}$/;
 
 export function validateDate(value, label) {
-  const date = new Date(value + 'T00:00:00Z');
-  if (!datePattern.test(value) || value >= '9999-01-01' || isNaN(date) || date.toISOString().slice(0, 10) !== value) {
+  const date = typeof value === 'string' && datePattern.test(value) ? new Date(value + 'T00:00:00Z') : null;
+  if (!date || value >= '9999-01-01' || isNaN(date) || date.toISOString().slice(0, 10) !== value) {
     throw new HttpError(400, label + ' must be a valid calendar date.');
   }
 }
@@ -29,7 +29,7 @@ export function validateDate(value, label) {
 export function validateReport(type, query, mode) {
   if (!Object.hasOwn(reports, type)) throw new HttpError(404, 'Report not found.');
   const configuration = reports[type];
-  requestFields(query, [...configuration.filters, ...(!mode ? ['page'] : [])]);
+  queryFields(query, [...configuration.filters, ...(!mode ? ['page'] : [])]);
   const filters = {};
   for (const key of configuration.filters) {
     const label = reportFilterLabels[key];

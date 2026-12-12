@@ -8,9 +8,11 @@ import { RecordedGeometry } from './MaterialPreview.jsx';
 import { IssuedRemnantReturns } from './RemnantActions.jsx';
 import { InventorySummary } from './InventorySummary.jsx';
 import './material-returns.css';
+import { textError, useFieldValidation, wholeNumber } from './form-validation.jsx';
 
 const sourcePath = '/material-returns/sources';
 const emptyBalance = { quantity: 0, version: '0' };
+const blankMeasurements = { length_mm: '', width_mm: '' };
 const text = value => value || 'Not provided';
 const status = value => value.replaceAll('_', ' ');
 
@@ -194,7 +196,9 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
   const [result, setResult] = useState(null);
   const [method, setMethod] = useState('full');
   const [pieceId, setPieceId] = useState('');
-  const [measurements, setMeasurements] = useState({ length_mm: '', width_mm: '' });
+  const [pieceMeasurements, setPieceMeasurements] = useState({});
+  const measurements = pieceMeasurements[pieceId] ?? blankMeasurements;
+  const validation = useFieldValidation();
   const retry = useRef(null);
   const confirmation = useConfirmation();
   const locations = lookups.data?.locations.filter(location => location.active) || [];
@@ -213,7 +217,7 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
       setRemarks('');
       setPieceId('');
       setMethod('full');
-      setMeasurements({ length_mm: '', width_mm: '' });
+      setPieceMeasurements({});
       retry.current = null;
       state.retry();
       onPosted();
@@ -223,9 +227,14 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
   function review(event, data) {
     event.preventDefault();
     setError('');
+    validation.clear();
     if (!canPost) return;
     const location = locations.find(item => String(item.id) === destination);
-    if (!location || !reason.trim()) return setError('Select a destination and enter a return reason.');
+    if (!location) return validation.invalid('destination', 'Select an active destination storage location.');
+    const reasonError = textError(reason, 'Return reason', 500, true);
+    if (reasonError) return validation.invalid('reason', reasonError);
+    const remarksError = textError(remarks, 'Remarks', 500);
+    if (remarksError) return validation.invalid('remarks', remarksError);
     const details = { destinationId: location.id, reason: reason.trim(), remarks: remarks.trim() };
     if (method === 'partial') {
       if (!canCreate) return;
@@ -245,19 +254,25 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
     }
     const lines = [];
     const summary = new Map();
+    const pickedPieces = new Set();
     const unusable = method === 'unusable';
     let pieceCount = 0;
     for (const line of data.lines) {
       const selected = pieces[line.id] ?? [];
       const count = bulk[line.id]?.trim() || '';
       if (!selected.length && !count) continue;
+      for (const id of selected) {
+        if (pickedPieces.has(id)) return setError('Select each issued piece only once.');
+        pickedPieces.add(id);
+      }
       if (!line.eligible || (line.tracked && selected.some(id => !line.pieces.some(piece => piece.id === id && piece.status === 'issued')))) {
         return setError('A selected line or piece is no longer eligible. Refresh and review the return.');
       }
       const quantity = line.tracked ? selected.length : Number(count);
-      if ((!line.tracked && !/^\d+$/.test(count)) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > line.remaining || quantity > 2147483647) {
-        return setError('Enter a positive whole quantity within the remaining allowance for ' + line.sku + '.');
+      if (!line.tracked && !wholeNumber(count, 1, Math.min(line.remaining, 2147483647))) {
+        return validation.invalid('quantity-' + line.id, 'Enter a positive whole quantity within the remaining allowance for ' + line.sku + '.');
       }
+      if (line.tracked && quantity > line.remaining) return setError('Select only the remaining returnable pieces for ' + line.sku + '.');
       pieceCount += selected.length;
       const balance = data.balances.find(row => row.product_id === line.product_id && row.location_id === location.id) || emptyBalance;
       const item = summary.get(line.product_id) || { key: line.product_id, sku: line.sku, name: line.name, unit: line.stock_unit,
@@ -291,7 +306,7 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
     {!admin && <p>Only administrators can post material returns.</p>}
     {admin && readiness.data && !canPost && <Notice message="Material Return posting is awaiting database permissions." />}
     {lookups.error && <Data state={lookups} />}
-    <Data state={state}>{data => <form className="stack" onSubmit={event => review(event, data)}>
+    <Data state={state}>{data => <form className="stack" ref={validation.form} onChange={validation.clearField} onSubmit={event => review(event, data)}>
       <p>{data.source.reference || '#' + sourceId} · {displayDate(data.source.effective_at)} · {data.source.processed_by}
         {data.source.external_reference && ' · External Reference No. ' + data.source.external_reference}</p>
       <label>Return condition
@@ -304,15 +319,15 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
       {admin && canPost && !canCreate && readiness.data?.canCreateRemnant === false &&
         <Notice message="Partial returns are awaiting remnant creation permissions." />}
       {method === 'partial' ? <PartialPiece data={data} pieceId={pieceId} select={id => {
-        setPieceId(id); setMeasurements({ length_mm: '', width_mm: '' }); setError('');
-      }} measurements={measurements} setMeasurements={setMeasurements} /> : <>
+        setPieceId(id); setError('');
+      }} measurements={measurements} setMeasurements={next => setPieceMeasurements(previous => ({ ...previous, [pieceId]: next }))} /> : <>
       <Table label="Issued stock and return allowances" columns={['SKU', 'Product Name', 'Stock Unit', 'Quantity Issued', 'Previously Returned', 'Remaining', 'Quantity to Return']}
         rows={data.lines.map(line => ({ key: line.id, cells: [line.sku, line.name, line.stock_unit, number(line.issued),
           number(line.returned), number(line.remaining), !line.eligible ? 'Unavailable' : line.tracked
             ? number(pieces[line.id]?.length ?? 0) + ' pieces selected'
-            : <input type="text" inputMode="numeric" maxLength={10} aria-label={'Quantity to return for ' + line.sku + ' issue line ' + line.id}
+            : <><input {...validation.input('quantity-' + line.id)} type="text" inputMode="numeric" aria-label={'Quantity to return for ' + line.sku + ' issue line ' + line.id}
               disabled={!canPost || !line.remaining} value={bulk[line.id] ?? ''}
-              onChange={event => setBulk({ ...bulk, [line.id]: event.target.value })} />,
+              onChange={event => setBulk({ ...bulk, [line.id]: event.target.value })} />{validation.message('quantity-' + line.id)}</>,
         ] }))} />
       {data.lines.filter(line => line.tracked).map(line => <Pieces key={line.id} line={line} reference={data.source.reference || '#' + sourceId}
         selected={pieces[line.id] ?? []} disabled={!canPost || !line.eligible || !line.remaining}
@@ -320,11 +335,13 @@ function ReturnEditor({ sourceId, readiness, admin, lookups, onPosted }) {
       </>}
       <fieldset disabled={!canPost} className="form-grid">
         <legend>Return details</legend>
-        <label>Destination storage location<select aria-label="Destination storage location" required value={destination} onChange={event => setDestination(event.target.value)}>
+        <label>Destination storage location<select {...validation.input('destination')} aria-label="Destination storage location" required value={destination} onChange={event => setDestination(event.target.value)}>
           <option value="">Select location</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}
-        </select></label>
-        <label>Return reason<input required value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></label>
-        <label className="full">Remarks (optional)<textarea value={remarks} maxLength={500} onChange={event => setRemarks(event.target.value)} /></label>
+        </select>{validation.message('destination')}</label>
+        <label>Return reason<input {...validation.input('reason')} aria-label="Return reason" required value={reason}
+          onChange={event => setReason(event.target.value)} />{validation.message('reason')}</label>
+        <label className="full">Remarks (optional)<textarea {...validation.input('remarks')} value={remarks}
+          onChange={event => setRemarks(event.target.value)} />{validation.message('remarks')}</label>
       </fieldset>
       <Notice error={error} />
       <div className="actions"><button type="submit" className="primary" disabled={!canPost || (method === 'partial' && !canCreate) || confirmation.busy}>Review return</button></div>
@@ -357,7 +374,7 @@ function PartialPiece({ data, pieceId, select, measurements, setMeasurements }) 
       <RecordedGeometry geometry={{ shape: form.planar ? 'rectangle' : 'linear', dimensions: spec }} form={form.id} />
       <fieldset className="form-grid"><legend>Remaining dimensions</legend>
         {editable.map(key => <label key={key}>Remaining {dimensionLabel(form.id, key).toLowerCase()} (mm)
-          <input required inputMode="decimal" maxLength={15} value={measurements[key]}
+          <input required inputMode="decimal" value={measurements[key]}
             onChange={event => setMeasurements({ ...measurements, [key]: event.target.value })} />
         </label>)}
       </fieldset>

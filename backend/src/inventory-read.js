@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from './auth.js';
 import { db } from './db.js';
-import { HttpError, integer } from './validation.js';
+import { HttpError, integer, queryFields } from './validation.js';
 import { readUnifiedInventory } from './unified-inventory.js';
 import { readDashboard } from './dashboard.js';
 import { reportRouter } from './report-router.js';
@@ -13,6 +13,7 @@ export function inventoryReadRouter() {
   router.get('/inventory', authenticate, async (req, res) => res.json(await readUnifiedInventory(req.query)));
   router.get('/dashboard', authenticate, async (_req, res) => res.json(await readDashboard()));
   router.get('/stock', authenticate, async (req, res) => {
+    queryFields(req.query, ['location']);
     const location = req.query.location ? integer(req.query.location, 'Storage location', { max: 4294967295 }) : null;
     const [rows] = await db.execute(`SELECT b.product_id AS id,b.location_id,l.name AS location,p.sku,p.name,p.stock_unit,b.quantity
       FROM stock_balances b JOIN products p ON p.id=b.product_id JOIN locations l ON l.id=b.location_id
@@ -20,6 +21,7 @@ export function inventoryReadRouter() {
     res.json(rows);
   });
   router.get('/movements', authenticate, async (req, res) => {
+    queryFields(req.query, ['page', 'productId', 'kind']);
     const page = integer(req.query.page ?? 1, 'Page', { max: 100000 });
     const productId = req.query.productId ? integer(req.query.productId, 'Product', { max: 4294967295 }) : null;
     const kind = req.query.kind ?? null;

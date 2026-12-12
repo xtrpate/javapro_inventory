@@ -111,6 +111,12 @@ test('account and password changes require validated confirmation', async ({ pag
   await create.click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByLabel('Username').fill('new-staff');
+  const longPassword = 'p'.repeat(129);
+  await page.getByLabel('Temporary password').fill(longPassword);
+  await create.click();
+  await expect(page.getByLabel('Temporary password')).toHaveValue(longPassword);
+  await expect(page.getByLabel('Temporary password')).toHaveAccessibleDescription('Use a password with 12 to 128 characters.');
+  await page.getByLabel('Temporary password').fill('test-password-123');
   await create.click();
   const account = page.getByRole('dialog', { name: 'Add Account' });
   await account.getByRole('button', { name: 'Cancel' }).click();

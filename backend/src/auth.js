@@ -73,6 +73,7 @@ export async function authenticate(req, _res, next) {
 }
 
 export async function signOut(req, res) {
+  requestFields(req.body ?? {}, []);
   await db.execute('DELETE FROM sessions WHERE token_hash = ?', [req.tokenHash]);
   res.clearCookie(cookie, cookieOptions).sendStatus(204);
 }

@@ -5,8 +5,9 @@ import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
 import { compareWorksheet, exportInventoryWorkbook, inventorySnapshot, sheetHeaders } from './inventory-sync.js';
 import { maxWorkbookBytes, readInventoryWorkbook, workbookType, workbookTypes } from './inventory-workbook.js';
-import { HttpError, field, integer, requestFields } from './validation.js';
+import { HttpError, field, integer, queryFields, requestFields } from './validation.js';
 import { reviewEligible, synchronizationScope as userScope, syncPostingAvailable, transitionSyncBatch } from './inventory-sync-posting.js';
+import { inventoryColumns } from '../../shared/inventory-workbook.js';
 
 const maxId = 4294967295;
 const batchInsert = `INSERT INTO import_batches (digest,source_name,user_id,payload,kind) VALUES (?,?,?,?,'synchronization')`;
@@ -74,9 +75,12 @@ async function stagePreview(name, actor, workbookBytes, sheet, header, preview) 
 }
 
 function parseMapping(value) {
-  if (value == null) return undefined;
+  if (value === undefined) return undefined;
   if (typeof value !== 'string' || value.length > 4096) throw new HttpError(400, 'Invalid column mapping.');
-  try { return JSON.parse(value); } catch { throw new HttpError(400, 'Invalid column mapping.'); }
+  let mapping;
+  try { mapping = JSON.parse(value); } catch { throw new HttpError(400, 'Invalid column mapping.'); }
+  requestFields(mapping, Object.keys(inventoryColumns));
+  return mapping;
 }
 
 export function inventoryExcelRouter() {
@@ -86,6 +90,7 @@ export function inventoryExcelRouter() {
     res.attachment('javapro-inventory.xlsx').type(workbookType).send(workbook);
   });
   router.post('/inventory-excel/workbook', authenticate, admin, throttle, upload, async (req, res) => {
+    queryFields(req.query, []);
     const workbook = await readInventoryWorkbook(req.body);
     res.json({ format: workbook.format, sheets: workbook.sheets.map(sheet => ({
       name: sheet.name, rowCount: sheet.rowCount,
@@ -95,17 +100,21 @@ export function inventoryExcelRouter() {
     })) });
   });
   router.post('/inventory-excel/preview', authenticate, admin, throttle, upload, async (req, res) => {
-    const { sheets } = await readInventoryWorkbook(req.body);
+    queryFields(req.query, ['sheet', 'header', 'name', 'mapping']);
     const selected = field(req.query.sheet, 'Worksheet', 128);
+    const name = field(req.query.name, 'Workbook name', 255);
+    const mapping = parseMapping(req.query.mapping);
+    const { sheets, format } = await readInventoryWorkbook(req.body);
+    if (!name.toLowerCase().endsWith('.' + format)) throw new HttpError(400, 'The workbook name must match its .' + format + ' format.');
     const sheet = sheets.find(row => row.name === selected);
     if (!sheet) throw new HttpError(400, 'Select a worksheet from the uploaded workbook.');
     const header = integer(req.query.header, 'Header row', { max: sheet.rowCount });
-    const name = field(req.query.name, 'Workbook name', 255);
-    const preview = compareWorksheet(sheet, header, parseMapping(req.query.mapping), await inventorySnapshot());
+    const preview = compareWorksheet(sheet, header, mapping, await inventorySnapshot());
     const staged = await stagePreview(name, req.user.id, req.body, sheet.name, header, preview);
     res.json({ rows: preview.rows.map(publicRow), counts: preview.counts, ...staged });
   });
   router.get('/inventory-excel/batches', authenticate, admin, async (req, res) => {
+    queryFields(req.query, ['page', 'q', 'status']);
     const page = integer(req.query.page ?? 1, 'Page', { max: 100000 });
     const search = field(req.query.q, 'Search', 120, { optional: true });
     const status = req.query.status ?? '';

@@ -5,6 +5,7 @@ import { Confirm, Data, Notice, Pager, Table, displayDate, useConfirmation } fro
 import { RecordedGeometry } from './MaterialPreview.jsx';
 import { remnantForm, remnantGeometry } from '../../shared/remnant-geometry.js';
 import { dimensionLabel } from '../../shared/product-validation.js';
+import { textError, useFieldValidation } from './form-validation.jsx';
 
 const actionLabels = { issue: 'Issue Remnant', dispose: 'Dispose Remnant', return: 'Return Remnant' };
 
@@ -73,6 +74,7 @@ function ActionForm({ action, remnant, issue, locations = [], onPosted, onCancel
   const [error, setError] = useState('');
   const request = useRef(null);
   const confirmation = useConfirmation();
+  const validation = useFieldValidation();
   const returning = action === 'return';
   const partial = returning && disposition === 'remnant';
   const original = remnant.original_specification;
@@ -83,14 +85,22 @@ function ActionForm({ action, remnant, issue, locations = [], onPosted, onCancel
   function review(event) {
     event.preventDefault();
     setError('');
+    validation.clear();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
     const body = { reason: fields.reason.trim(), remarks: fields.remarks.trim() };
-    if (!body.reason) return setError('Enter a purpose or reason.');
+    const reasonError = textError(body.reason, action === 'issue' ? 'Issuance purpose' : 'Reason', 500, true);
+    if (reasonError) return validation.invalid('reason', reasonError);
+    const remarksError = textError(body.remarks, 'Remarks', 500);
+    if (remarksError) return validation.invalid('remarks', remarksError);
     let preview;
-    if (action === 'issue') body.customerReference = fields.customerReference.trim();
+    if (action === 'issue') {
+      const customerError = textError(fields.customerReference, 'Customer reference', 120);
+      if (customerError) return validation.invalid('customerReference', customerError);
+      body.customerReference = fields.customerReference.trim();
+    }
     const destination = returning ? locations.find(row => String(row.id) === fields.destinationId) : null;
     if (returning) {
-      if (!destination) return setError('Select an active storage location.');
+      if (!destination) return validation.invalid('destinationId', 'Select an active storage location.');
       Object.assign(body, { issueEventId: String(issue.id), destinationId: destination.id, disposition });
     }
     if (partial || action === 'issue') {
@@ -124,7 +134,7 @@ function ActionForm({ action, remnant, issue, locations = [], onPosted, onCancel
       onPosted(receipt);
     });
   }
-  return <form className="stack" onSubmit={review}>
+  return <form ref={validation.form} className="stack" onSubmit={review} onChange={validation.clearField}>
     <h3>{label} · {remnant.code}</h3>
     <p>{remnant.sku} · {remnant.name} · {remnant.material_grade || 'Grade not provided'} · {remnant.location}</p>
     {returning && <RecordedGeometry geometry={geometry} form={remnant.material_form} />}
@@ -133,16 +143,18 @@ function ActionForm({ action, remnant, issue, locations = [], onPosted, onCancel
         <label>Remnant return condition<select aria-label="Remnant return condition" value={disposition} onChange={event => setDisposition(event.target.value)}>
           <option value="unused">Full unused return</option><option value="remnant">Partial reusable return</option><option value="unusable">Unusable return</option>
         </select></label>
-        <label>Destination storage location<select aria-label="Destination storage location" name="destinationId" required>
+        <label>Destination storage location<select {...validation.input('destinationId')} aria-label="Destination storage location" required>
           <option value="">Select location</option>{locations.map(location => <option key={location.id} value={location.id}>{location.name}</option>)}
-        </select></label>
+        </select>{validation.message('destinationId')}</label>
       </>}
       {partial && keys.map(key => <label key={key}>Remaining {dimensionLabel(form?.id, key).toLowerCase()} (mm)
-        <input name={key} required inputMode="decimal" maxLength={15} />
+        <input name={key} required inputMode="decimal" />
       </label>)}
-      <label>{action === 'issue' ? 'Issuance purpose' : 'Reason'}<input name="reason" required maxLength={500} /></label>
-      {action === 'issue' && <label>Customer reference (optional)<input name="customerReference" maxLength={120} /></label>}
-      <label className="full">Remarks (optional)<textarea name="remarks" maxLength={500} /></label>
+      <label>{action === 'issue' ? 'Issuance purpose' : 'Reason'}<input {...validation.input('reason')} required />
+        {validation.message('reason')}</label>
+      {action === 'issue' && <label>Customer reference (optional)<input {...validation.input('customerReference')} />
+        {validation.message('customerReference')}</label>}
+      <label className="full">Remarks (optional)<textarea {...validation.input('remarks')} />{validation.message('remarks')}</label>
     </div>
     <Notice error={error} />
     <div className="actions"><button type="button" disabled={confirmation.busy} onClick={onCancel}>Cancel</button>

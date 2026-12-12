@@ -1,5 +1,5 @@
 import { db } from './db.js';
-import { field, HttpError, integer } from './validation.js';
+import { field, HttpError, integer, queryFields } from './validation.js';
 import { productBalances, productStockStatus } from './stock-classification.js';
 
 const pageSize = 25;
@@ -11,6 +11,7 @@ const sorts = {
 };
 
 export async function readUnifiedInventory(query, reader = db) {
+  queryFields(query, ['q', 'page', 'category', 'productId', 'location', 'stockStatus', 'status', 'sort']);
   const search = field(query.q, 'Search', 200, { optional: true });
   const page = integer(query.page ?? 1, 'Page', { max: 100000 });
   const category = query.category ? integer(query.category, 'Category', { max: 4294967295 }) : null;
@@ -21,7 +22,9 @@ export async function readUnifiedInventory(query, reader = db) {
   if (stockStatus && !stockStatuses.includes(stockStatus)) throw new HttpError(400, 'Select a stock status.');
   if (productStatus && !['active', 'inactive'].includes(productStatus)) throw new HttpError(400, 'Select a product status.');
   const active = productStatus ? Number(productStatus === 'active') : null;
-  const sort = typeof query.sort === 'string' && Object.hasOwn(sorts, query.sort) ? sorts[query.sort] : sorts.sku;
+  const order = query.sort || 'sku';
+  if (!Object.hasOwn(sorts, order)) throw new HttpError(400, 'Select a supported sort order.');
+  const sort = sorts[order];
 
   const [rows] = await reader.execute(`WITH balances AS (
     ${productBalances}

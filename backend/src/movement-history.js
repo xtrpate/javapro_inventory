@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from './auth.js';
 import { db } from './db.js';
-import { field, HttpError, integer, recordId } from './validation.js';
+import { field, HttpError, integer, queryFields, recordId } from './validation.js';
 import { utcBoundary, validateDate } from './inventory-reports.js';
 import { postedReturnWhere } from './return-reads.js';
 import { transactionTypes } from '../../shared/inventory-reports.js';
@@ -94,6 +94,7 @@ export function movementHistoryRouter() {
     res.json(Object.fromEntries(Object.entries(counts).map(([key, value]) => [key, Number(value)])));
   });
   router.get('/movements/history', authenticate, async (req, res) => {
+    queryFields(req.query, ['page', 'productId', 'kind', 'q', 'user', 'from', 'to']);
     const page = pageNumber(req.query.page);
     const { id, values, where } = movementFilters(req.query);
     const [rows] = await db.execute(`SELECT m.id,m.kind,${reference} AS reference,m.effective_at,${processor} AS processed_by,
@@ -103,6 +104,7 @@ export function movementHistoryRouter() {
     res.json({ movements: rows.slice(0, pageSize).map(row => ({ ...row, lineCount: Number(row.lineCount) })), hasNext: rows.length > pageSize });
   });
   router.get('/movements/:id/lines', authenticate, async (req, res) => {
+    queryFields(req.query, ['page', 'productId']);
     const id = recordId(req.params.id);
     const productId = product(req.query);
     const page = pageNumber(req.query.page);

@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { authenticate } from './auth.js';
 import { db } from './db.js';
 import { allocateReference } from './movements.js';
-import { field, HttpError, integer, recordId } from './validation.js';
+import { field, HttpError, integer, queryFields, recordId } from './validation.js';
 
 const insertRemnant = `INSERT INTO remnants (remnant_code,product_id,source_return_line_id,location_id,status)
   VALUES (?,?,?,?,'available')`;
@@ -69,6 +69,7 @@ export function remnantsRouter() {
     res.json(Object.fromEntries(Object.entries(counts).map(([key, value]) => [key, Number(value)])));
   });
   router.get('/remnants/activity', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'type', 'page']);
     const q = field(req.query.q, 'Search activity history', 120, { optional: true });
     const type = field(req.query.type, 'Activity type', 30, { optional: true });
     if (type && !eventTypes.includes(type)) throw new HttpError(400, 'Select a supported remnant activity type.');
@@ -83,6 +84,7 @@ export function remnantsRouter() {
     res.json({ events: rows.slice(0, 20), hasNext: rows.length > 20 });
   });
   router.get('/remnants', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'status', 'sort', 'location', 'page']);
     const q = field(req.query.q, 'Search', 120, { optional: true });
     const status = req.query.status ?? '';
     const order = req.query.sort ?? 'newest';

@@ -72,6 +72,22 @@ test('hollow-section validation uses width for square tube and both sides for re
   assert.throws(() => catalogueProductInput({ ...pipe, materialForm: 'rectangular_tube', height_mm: '10' }), { field: 'wall_thickness_mm' });
 });
 
+test('recorded Other and Round Bar forms validate changed dimensions without rewriting the form', () => {
+  for (const form of ['Other', 'Round Bar']) {
+    const stored = { material_form: form, category_id: 1, default_location_id: 2,
+      stock_unit: 'pieces', remnant_tracking_enabled: 0, diameter_mm: '20.000', unit_cost: null };
+    const body = { sku: 'RECORDED', name: 'Recorded material', categoryId: '1', locationId: '2', active: true,
+      materialForm: form, remnantTracking: false, stockUnit: 'pieces', diameter_mm: '22.125', unitCost: '' };
+    const update = catalogueProductInput(body, stored);
+    assert.equal(update.values[5], form);
+    assert.equal(update.values[12], '22.125');
+    assert.equal(update.specificationChanged, true);
+    assert.throws(() => catalogueProductInput({ ...body, diameter_mm: '0' }, stored), { field: 'diameter_mm' });
+    assert.throws(() => catalogueProductInput({ ...body, remnantTracking: true }, stored), { field: 'materialForm' });
+    if (form === 'Round Bar') assert.throws(() => catalogueProductInput({ ...body, width_mm: '5' }, stored), { field: 'width_mm' });
+  }
+});
+
 test('catalogue routes enforce administrator writes and keep product status changes out of the ledger', async t => {
   let role = 'staff';
   let posted = false;

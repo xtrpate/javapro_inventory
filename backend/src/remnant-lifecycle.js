@@ -4,7 +4,7 @@ import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
 import { movementRequestId, writeMovement } from './movements.js';
 import { canCreateRemnant, createRemnant, insertChildRemnant, remnantOrigins } from './remnants.js';
-import { field, HttpError, integer, recordId, requestFields } from './validation.js';
+import { field, HttpError, integer, queryFields, recordId, requestFields } from './validation.js';
 import { remnantForm, remnantGeometry } from '../../shared/remnant-geometry.js';
 import { sameDecimal } from '../../shared/product-validation.js';
 import { openRemnantIssue } from './return-reads.js';
@@ -164,6 +164,7 @@ export function remnantLifecycleRouter() {
     res.json({ canManage: req.user.role === 'admin' && await canManageRemnantLifecycle() });
   });
   router.get('/remnant-issues', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'page']);
     const q = field(req.query.q, 'Search', 120, { optional: true });
     const page = integer(req.query.page ?? 1, 'Page', { max: 100000 });
     const [issues] = await db.execute(`SELECT e.id,r.id AS remnant_id,r.remnant_code AS code,m.transaction_code AS reference,

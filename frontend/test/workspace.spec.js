@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import axe from 'axe-core';
+import ExcelJS from 'exceljs';
 
 test.skip(!process.env.INVENTORY_TEST_URL || !process.env.ADMIN_PASSWORD, 'Requires a disposable inventory instance.');
 
@@ -83,4 +84,52 @@ test('stock posting and recorded inventory are available to the administrator', 
   expect(inventory.status()).toBe(200);
   const { summary } = await inventory.json();
   expect((await report.json()).total).toBe(summary.registered);
+});
+
+test('the production API rejects malformed payloads with safe validation responses', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Direct HTTP validation does not depend on the viewport.');
+  expect((await page.request.get('/api/products?bad=1')).status()).toBe(401);
+  await signIn(page);
+  const invalidQueries = [
+    '/products?active=true&status=inactive', '/categories/directory?sort=none',
+    '/inventory?sort=unsupported', '/stock?location=1&location=2',
+    '/movements/history?from=2025-02-29', '/movements/1/lines?extra=1',
+    '/material-returns/sources?status=unknown', '/material-returns?type=full&type=remnant',
+    '/remnants?location[]=1', '/remnant-issues?page=0',
+    '/stock-alerts?status=bad', '/reports/inventory/data?page=100001',
+    '/inventory-excel/batches?unknown=1',
+  ];
+  for (const path of invalidQueries) {
+    const response = await page.request.get('/api' + path);
+    expect(response.status(), path).toBe(400);
+    expect(await response.json()).toEqual({ error: expect.any(String) });
+  }
+  const inappropriate = await page.request.post('/api/inventory-excel/workbook', {
+    headers: { 'Content-Type': 'text/plain' }, data: 'not a workbook',
+  });
+  expect(inappropriate.status()).toBe(415);
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Fixture');
+  sheet.addRows([['SKU'], ['TEST']]);
+  const payload = Buffer.from(await workbook.xlsx.writeBuffer());
+  const preview = '/api/inventory-excel/preview?sheet=Fixture&header=1&name=fixture.xlsx';
+  for (const path of [preview + '&mapping=null', preview + '&mapping=%7B%22other%22%3A1%7D',
+    preview.replace('.xlsx', '.xlsm'), preview + '&header=2']) {
+    const response = await page.request.post(path, { data: payload, headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    } });
+    expect(response.status(), path).toBe(400);
+  }
+  const malformed = await page.request.post('/api/users', {
+    headers: { 'Content-Type': 'application/json' }, data: '{',
+  });
+  expect(malformed.status()).toBe(400);
+  expect(await malformed.json()).toEqual({ error: 'Invalid request data.' });
+  for (const data of [{ role: 'owner' }, { role: 'staff', username: {}, password: 'Invalid type' }, { active: true }]) {
+    expect((await page.request.post('/api/users', { data })).status()).toBe(400);
+  }
+  expect((await page.request.delete('/api/session', { data: { active: false } })).status()).toBe(400);
+  expect((await page.request.get('/api/session')).status()).toBe(200);
+  const session = await page.request.get('/api/session');
+  expect(Object.keys(await session.json()).sort()).toEqual(['id', 'name', 'profileImage', 'role', 'stockAlerts', 'username']);
 });

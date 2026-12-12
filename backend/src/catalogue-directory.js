@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { authenticate } from './auth.js';
 import { db } from './db.js';
-import { field, HttpError, integer } from './validation.js';
+import { field, HttpError, integer, queryFields } from './validation.js';
 
 const pageSize = 25;
 const directories = {
@@ -17,6 +17,7 @@ const naturalName = direction => [
 ].join(',');
 
 export async function readCatalogueDirectory(type, query) {
+  queryFields(query, ['q', 'status', 'assignment', 'sort', 'page']);
   const directory = directories[type];
   const q = field(query.q, 'Search', 120, { optional: true });
   const status = field(query.status, 'Status', 20, { optional: true });

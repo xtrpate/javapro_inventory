@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { api, useData } from './api.js';
 import { Badge, Data, Notice, Page, Pager, Table, displayDate, useConfirmation } from './ui.jsx';
 import { inventoryColumns, previewLabels, suggestMapping } from '../../shared/inventory-workbook.js';
+import { textError, useFieldValidation } from './form-validation.jsx';
 
 const base = '/inventory-excel';
 const pageSize = 25;
@@ -58,8 +59,8 @@ export function InventoryExcel() {
   function inspect(event) {
     event.preventDefault();
     if (!file) return;
-    if (!/\.(xlsx|xlsm)$/i.test(file.name) || file.size > 4 * 1024 * 1024) {
-      setError('Choose an .xlsx or .xlsm workbook up to 4 MiB.');
+    if (!/\.(xlsx|xlsm)$/i.test(file.name) || file.size === 0 || file.size > 4 * 1024 * 1024) {
+      setError('Choose a nonempty .xlsx or .xlsm workbook up to 4 MiB.');
       return;
     }
     request(async () => {
@@ -70,8 +71,17 @@ export function InventoryExcel() {
   }
   function compare(event) {
     event.preventDefault();
+    if (!file || !sheet || !columns.length) {
+      setError('Select a worksheet and a header row before previewing.');
+      return;
+    }
     if (!mapping.productId && !mapping.sku) {
       setError('Map JAVAPRO Product ID or SKU before previewing.');
+      return;
+    }
+    const selected = Object.values(mapping);
+    if (new Set(selected).size !== selected.length || selected.some(column => !columns.some(cell => cell.column === column))) {
+      setError('Map each field to a different named worksheet column.');
       return;
     }
     request(async () => {
@@ -161,7 +171,15 @@ function SavedPreview({ id, onChanged }) {
   const confirmation = useConfirmation();
   const [reason, setReason] = useState('');
   const [message, setMessage] = useState('');
+  const validation = useFieldValidation();
   function review(action, data) {
+    if (!data.canManage || (action === 'post' ? data.status !== 'approved' :
+      action === 'approve' ? data.status !== 'previewed' : !['previewed', 'approved'].includes(data.status))) return;
+    if (action !== 'reject' && !data.eligible) return;
+    if (action === 'reject') {
+      const error = textError(reason, 'Rejection reason', 500, true);
+      if (error) return validation.invalid('reason', error);
+    }
     const labels = { approve: 'Approve Batch', reject: 'Reject Batch', post: 'Post Synchronization' };
     const messages = {
       approve: 'Approve the saved proposal after checking it against current inventory.',
@@ -207,9 +225,11 @@ function SavedPreview({ id, onChanged }) {
             {data.status === 'approved' && <button type="button" className="primary" disabled={!data.eligible || confirmation.busy}
               onClick={() => review('post', data)}>Post Synchronization</button>}
           </div>
-          <form className="inline-form" onSubmit={event => { event.preventDefault(); if (reason.trim()) review('reject', data); }}>
-            <label>Rejection reason<input required value={reason} maxLength={500} onChange={event => setReason(event.target.value)} /></label>
-            <button type="submit" disabled={!reason.trim() || confirmation.busy}>Reject Batch</button>
+          <form className="inline-form" ref={validation.form} noValidate onChange={validation.clearField}
+            onSubmit={event => { event.preventDefault(); review('reject', data); }}>
+            <label>Rejection reason<input {...validation.input('reason')} aria-label="Rejection reason" required value={reason}
+              onChange={event => setReason(event.target.value)} />{validation.message('reason')}</label>
+            <button type="submit" disabled={confirmation.busy}>Reject Batch</button>
           </form>
         </> : <Notice message="Approval and posting await database permissions." />)}
       </section>}

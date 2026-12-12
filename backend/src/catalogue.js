@@ -4,10 +4,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
 import { maxMovementQuantity, movementInput, movementRequestId, writeMovement } from './movements.js';
-import { field, HttpError, integer, requestFields } from './validation.js';
+import { field, HttpError, integer, queryFields, requestFields } from './validation.js';
 import { productBalances } from './stock-classification.js';
 import { alertWritesAvailable, reconcileStockAlerts } from './stock-alerts.js';
-import { absent, dimensionKeys as keys, dimensionLabels as labels, geometryError, productFields, productForms as forms,
+import { absent, catalogueGeometryError, dimensionKeys as keys, dimensionLabels as labels, productFields, productForms as forms,
   productLimits, productUnits as units, sameDecimal } from '../../shared/product-validation.js';
 
 const maxId = 4294967295;
@@ -37,7 +37,8 @@ export function catalogueProductInput(input, previous = null) {
   const category = validateField('categoryId', () => idField(input.categoryId, 'Category'));
   const location = absent(input.locationId) && previous && previous.default_location_id == null ? null :
     validateField('locationId', () => idField(input.locationId, 'Default storage location'));
-  const form = typeof input.materialForm === 'string' ? input.materialForm.trim() : input.materialForm;
+  const form = typeof input.materialForm === 'string' ? input.materialForm.trim() :
+    input.materialForm === null && previous?.material_form === null ? '' : input.materialForm;
   if (!forms.some(entry => entry.id === form) && !(previous && form === (previous.material_form ?? ''))) {
     throw new HttpError(400, 'Select a supported material form.', 'materialForm');
   }
@@ -50,15 +51,21 @@ export function catalogueProductInput(input, previous = null) {
   const dimensions = Object.fromEntries(keys.map(key => {
     const value = Object.hasOwn(input, key) ? input[key] : previous?.[key];
     if (!absent(value) && !['number', 'string'].includes(typeof value)) throw new HttpError(400, labels[key] + ' must be numeric.', key);
-    return [key, absent(value) ? null : String(value).trim()];
+    const measurement = absent(value) ? null : String(value).trim();
+    if (measurement !== null && !/^\d{1,11}(?:\.\d{1,3})?$/.test(measurement)) {
+      throw new HttpError(400, labels[key] + ' must have up to 11 whole digits and three decimal places.', key);
+    }
+    return [key, measurement];
   }));
-  const geometry = geometryError(form, input.remnantTracking, grade, dimensions, previous);
+  const geometry = catalogueGeometryError(form, input.remnantTracking, grade, dimensions, previous);
   if (geometry) throw new HttpError(400, geometry[1], geometry[0]);
-  const cost = absent(input.unitCost) ? null : String(input.unitCost).trim();
-  const legacyCost = previous && sameDecimal(cost, previous.unit_cost);
-  if ((cost != null && !['number', 'string'].includes(typeof input.unitCost)) ||
-      (!legacyCost && (cost == null ? !previous || previous.unit_cost != null : !/^\d{1,12}(?:\.\d{1,2})?$/.test(cost)))) {
-    throw new HttpError(400, 'Enter a non-negative unit cost with up to 12 whole digits and two decimal places.', 'unitCost');
+  const costInput = input.unitCost;
+  const invalidCost = () => new HttpError(400, 'Enter a non-negative unit cost with up to 12 whole digits and two decimal places.', 'unitCost');
+  if (!absent(costInput) && !['number', 'string'].includes(typeof costInput)) throw invalidCost();
+  const cost = absent(costInput) ? null : String(costInput).trim();
+  const legacyCost = previous && (cost == null || /^\d{1,12}(?:\.\d{1,4})?$/.test(cost)) && sameDecimal(cost, previous.unit_cost);
+  if (!legacyCost && (cost == null || !/^\d{1,12}(?:\.\d{1,2})?$/.test(cost))) {
+    throw invalidCost();
   }
   const reorder = absent(input.reorderLevel) ? null : validateField('reorderLevel',
     () => integer(input.reorderLevel, 'Reorder level', { min: 0, max: maxId }));
@@ -194,6 +201,7 @@ export function catalogueRouter() {
     });
   }
   router.get('/products', authenticate, async (req, res) => {
+    queryFields(req.query, ['q', 'category', 'location', 'page', 'pageSize', 'active', 'status', 'sort']);
     const q = field(req.query.q, 'Search', 200, { optional: true });
     const category = req.query.category ? idField(req.query.category, 'Category') : null;
     const location = req.query.location ? idField(req.query.location, 'Storage location') : null;
@@ -203,12 +211,17 @@ export function catalogueRouter() {
     if (![undefined, '', 'true', 'false'].includes(req.query.active) ||
         ![undefined, '', 'active', 'inactive'].includes(req.query.status)) throw new HttpError(400, 'Select a product status.');
     if (![undefined, '', 'sku', 'name'].includes(req.query.sort)) throw new HttpError(400, 'Select a product sort order.');
-    const active = req.query.active === 'true' ? true : req.query.status === 'inactive' ? false : req.query.status === 'active' ? true : null;
+    const activeFlag = req.query.active ? req.query.active === 'true' : null;
+    const statusFlag = req.query.status ? req.query.status === 'active' : null;
+    if (activeFlag !== null && statusFlag !== null && activeFlag !== statusFlag) {
+      throw new HttpError(400, 'Select a single product status.');
+    }
+    const active = activeFlag ?? statusFlag;
     const sort = req.query.sort === 'name' ? 'p.name,p.sku,p.id' : 'p.sku,p.id';
     const from = `FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN locations l ON l.id=p.default_location_id
       WHERE (? IS NULL OR p.category_id=?) AND (? IS NULL OR p.default_location_id=?) AND (? IS NULL OR p.active=?)`;
     const args = [category, category, location, location, active, active];
-    const words = q ? q.split(/\s+/).slice(0, 20) : [];
+    const words = q ? [...new Set(q.split(/\s+/))] : [];
     const match = words.map(() => ` AND LOCATE(?, CONCAT_WS(' ',p.sku,p.name,c.name,l.name,p.machinery,p.material_grade,p.description,
       REPLACE(p.material_form,'_',' '), p.stock_unit, ${keys.map(key => 'p.' + key).join(',')}))>0`).join('');
     const params = [...args, ...words];

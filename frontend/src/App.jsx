@@ -11,6 +11,7 @@ import { InventoryExcel } from './InventoryExcel.jsx';
 import { Settings, Users } from './operations.jsx';
 import { AccountProfile } from './AccountProfile.jsx';
 import { Customers, LookupDirectory } from './CatalogueDirectories.jsx';
+import { passwordError, useFieldValidation, usernameError } from './form-validation.jsx';
 import { MaterialReturns } from './MaterialReturns.jsx';
 import { RemnantDetails, RemnantInventory } from './RemnantInventory.jsx';
 import { Posting } from './posting.jsx';
@@ -65,21 +66,31 @@ function StockOut({ admin }) {
 function Login({ onLogin }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
+  const validation = useFieldValidation();
   async function submit(event) {
     event.preventDefault();
+    if (pending.current) return;
     const body = Object.fromEntries(new FormData(event.currentTarget));
-    setBusy(true);
     setError('');
+    validation.clear();
+    const nameError = usernameError(body.username);
+    if (nameError) return validation.invalid('username', nameError);
+    const secretError = passwordError(body.password);
+    if (secretError) return validation.invalid('password', secretError);
+    pending.current = true;
+    setBusy(true);
     try { onLogin(await api('/session', { method: 'POST', body })); }
     catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+    finally { pending.current = false; setBusy(false); }
   }
   return <main className="login"><div className="login-card">
     <div className="login-brand"><Brand /></div>
     <h1>Sign in</h1><Notice error={error} />
-    <form onSubmit={submit} className="stack">
-      <label>Username<input name="username" required autoComplete="username" maxLength="80" /></label>
-      <label>Password<input name="password" type="password" required autoComplete="current-password" maxLength="128" /></label>
+    <form ref={validation.form} onSubmit={submit} onChange={validation.clearField} noValidate className="stack">
+      <label>Username<input {...validation.input('username')} required autoComplete="username" />{validation.message('username')}</label>
+      <label>Password<input {...validation.input('password')} type="password" required autoComplete="current-password" />
+        {validation.message('password')}</label>
       <button className="primary" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
     </form>
   </div></main>;

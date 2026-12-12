@@ -1031,6 +1031,40 @@ test('product registration commits one receipt and rolls back all rows on postin
       const inactive = await read('/products?category=' + category + '&location=' + racks[1] + '&status=inactive&pageSize=50');
       assert.equal(inactive.pageSize, 50);
       assert.deepEqual(inactive.products.map(row => row.id), [id]);
+      const byActiveFlag = await read('/products?category=' + category + '&active=false&status=inactive');
+      assert.deepEqual(byActiveFlag.products.map(row => row.id), [id]);
+      assert.equal((await read('/products?q=' + encodeURIComponent(
+        Array(20).fill('fixture').join(' ') + ' absent'))).total, 0);
       assert.equal((await fetch(origin + '/products?pageSize=99', { headers: { Cookie: staff } })).status, 400);
+    });
+
+    await t.test('malformed or exhausted stock requests leave balances, references and audit rows unchanged', async () => {
+      const path = '/products/' + created.id + '/movements';
+      const keys = [created.id, location.insertId];
+      const readBalance = async () => (await db.execute(
+        'SELECT quantity,CAST(version AS CHAR) AS version FROM stock_balances WHERE product_id=? AND location_id=?', keys))[0][0];
+      const previous = await readBalance();
+      const maxVersion = '18446744073709551615';
+      await db.execute('UPDATE stock_balances SET version=? WHERE product_id=? AND location_id=?', [maxVersion, ...keys]);
+      const snapshot = async () => (await db.query(`SELECT
+        (SELECT COUNT(*) FROM stock_movements) AS movements,
+        (SELECT COUNT(*) FROM stock_movement_lines) AS movementLines,
+        (SELECT COUNT(*) FROM audit_events) AS audits,
+        (SELECT COALESCE(SUM(next_value),0) FROM reference_sequences) AS sequenceTotal`))[0][0];
+      try {
+        const before = await snapshot();
+        const receipt = { kind: 'in', requestId: randomUUID(), locationId: location.insertId, quantity: 1 };
+        for (const invalid of [{ toString: 'invalid' }, -1, 0.5, 2147483648]) {
+          assert.equal((await send(path, { ...receipt, quantity: invalid })).status, 400);
+        }
+        const opening = { kind: 'opening', requestId: randomUUID(), effectiveDate: { toString: 'invalid' },
+          lines: [{ productId: created.id, locationId: location.insertId, quantity: 1 }] };
+        assert.equal((await send('/movements', opening)).status, 400);
+        assert.equal((await send(path, receipt)).status, 409);
+        assert.deepEqual(await readBalance(), { quantity: previous.quantity, version: maxVersion });
+        assert.deepEqual(await snapshot(), before);
+      } finally {
+        await db.execute('UPDATE stock_balances SET version=? WHERE product_id=? AND location_id=?', [previous.version, ...keys]);
+      }
     });
   });

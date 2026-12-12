@@ -14,6 +14,7 @@ import { materialReturnsRouter } from './material-returns.js';
 import { remnantsRouter } from './remnants.js';
 import { remnantLifecycleRouter } from './remnant-lifecycle.js';
 import { inventoryExcelRouter } from './inventory-excel-router.js';
+import { workbookTypes } from './inventory-workbook.js';
 import { configureStockAlerts } from './stock-alerts.js';
 import { stockAlertRouter } from './stock-alert-router.js';
 import { baselineSigningKey } from './baseline-key.js';
@@ -34,6 +35,16 @@ api.use((req, res, next) => {
   const site = req.get('Sec-Fetch-Site');
   if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && ['cross-site', 'same-site'].includes(site)) {
     return res.status(403).json({ error: 'Submit changes from the JAVAPRO website.' });
+  }
+  next();
+});
+api.use((req, _res, next) => {
+  const hasBody = Number(req.get('Content-Length')) > 0 || req.get('Transfer-Encoding') !== undefined;
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && hasBody) {
+    const workbook = req.method === 'POST' && /^\/inventory-excel\/(workbook|preview)\/?$/i.test(req.path);
+    if (!req.is(workbook ? workbookTypes : 'application/json')) {
+      throw new HttpError(415, workbook ? 'Upload a supported Excel workbook.' : 'Send request data as application/json.');
+    }
   }
   next();
 });
@@ -104,6 +115,9 @@ app.use((err, _req, res, _next) => {
   if (err.code === 'ER_DUP_ENTRY') return res.status(409).json(err.field === 'sku'
     ? { error: 'That SKU already exists.', field: 'sku' } : { error: 'That record already exists.' });
   if (err.code === 'ER_NO_REFERENCED_ROW_2') return res.status(400).json({ error: 'A selected record does not exist.' });
+  if (['ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT'].includes(err.code)) {
+    return res.status(409).json({ error: 'The database record is busy. Refresh and retry the request.' });
+  }
   const issue = databaseIssue(err);
   if (issue) {
     console.error('Database:', issue);

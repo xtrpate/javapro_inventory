@@ -8,7 +8,7 @@ export class HttpError extends Error {
 
 export function field(value, name, max, { optional = false } = {}) {
   if (value == null && optional) return '';
-  if (typeof value !== 'string') throw new HttpError(400, name + ' must be text.');
+  if (typeof value !== 'string' || !value.isWellFormed()) throw new HttpError(400, name + ' must be valid text.');
   const result = value.trim();
   if ((!optional && !result) || result.length > max) {
     throw new HttpError(400, name + ' must contain ' + (optional ? 'at most ' : '1 to ') + max + ' characters.');
@@ -17,9 +17,9 @@ export function field(value, name, max, { optional = false } = {}) {
 }
 
 export function integer(value, name, { min = 1, max = 2147483647 } = {}) {
-  const number = Number(value);
-  if (!['string', 'number'].includes(typeof value) || !/^-?\d+$/.test(String(value).trim()) ||
-      !Number.isSafeInteger(number) || number < min || number > max) {
+  const number = typeof value === 'number' ? value :
+    typeof value === 'string' && /^-?\d+$/.test(value.trim()) ? Number(value) : NaN;
+  if (!Number.isSafeInteger(number) || number < min || number > max) {
     throw new HttpError(400, name + ' must be a whole number between ' + min + ' and ' + max + '.');
   }
   return number;
@@ -28,6 +28,13 @@ export function integer(value, name, { min = 1, max = 2147483647 } = {}) {
 export function requestFields(body, allowed) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Enter a valid request object.');
   if (Object.keys(body).some(key => !allowed.includes(key))) throw new HttpError(400, 'The request contains an unsupported field.');
+}
+
+export function queryFields(query, allowed) {
+  for (const [key, value] of Object.entries(query)) {
+    if (!allowed.includes(key)) throw new HttpError(400, 'The request contains an unsupported filter.');
+    if (typeof value !== 'string') throw new HttpError(400, 'Supply each filter only once.');
+  }
 }
 
 export function recordId(value) {
@@ -44,7 +51,7 @@ export function username(value) {
 }
 
 export function password(value, creating = false) {
-  if (typeof value !== 'string' || value.length > 128 || value.length < (creating ? 12 : 1)) {
+  if (typeof value !== 'string' || !value.isWellFormed() || value.length > 128 || value.length < (creating ? 12 : 1)) {
     throw new HttpError(400, creating ? 'Use a password with 12 to 128 characters.' : 'Enter your password.');
   }
   return value;

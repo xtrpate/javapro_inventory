@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api, useData } from './api.js';
 import { Confirm, Data, Notice, Page, Pager, Table, displayDate, number } from './ui.jsx';
 import { reportChoices, reportColumns, reportExportLimit, reportFilterLabels, reportPrintLimit, reports,
   reportValue } from '../../shared/inventory-reports.js';
 import './reports.css';
+import { calendarDate, textError, useFieldValidation, wholeNumber } from './form-validation.jsx';
 
 const dates = new Set(['date', 'return_date', 'approved_at', 'committed_at']);
 const numeric = new Set(['quantity', 'reorder', 'delta', 'stock_before', 'stock_after', 'returned',
@@ -23,7 +24,7 @@ function textValue(key, value) {
   return label;
 }
 
-function ReportFilter({ name, value, onChange, lookups, type }) {
+function ReportFilter({ name, value, onChange, lookups, type, validation }) {
   const options = name === 'category' ? lookups?.categories?.map(row => [row.id, row.name])
     : name === 'location' ? lookups?.locations?.map(row => [row.id, row.name])
       : Object.hasOwn(reportChoices, name) ? Object.entries(reportChoices[name]) : undefined;
@@ -33,11 +34,12 @@ function ReportFilter({ name, value, onChange, lookups, type }) {
   const select = options || name === 'category' || name === 'location';
   const inputType = ['from', 'to'].includes(name) ? 'date' : 'search';
   return <label>{reportFilterLabels[name]}
-    {select ? <select value={value} onChange={onChange}>
+    {select ? <select {...validation.input(name)} aria-label={reportFilterLabels[name]} value={value} onChange={onChange}>
       <option value="">All</option>
       {options?.filter(([key]) => !allowed || allowed.includes(key)).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-    </select> : <input type={inputType} value={value} onChange={onChange}
-      maxLength={name === 'user' ? 160 : 200} />}
+    </select> : <input {...validation.input(name)} aria-label={reportFilterLabels[name]} type={inputType} value={value} onChange={onChange}
+      min={inputType === 'date' ? '1900-01-01' : undefined} max={inputType === 'date' ? '9998-12-31' : undefined} />}
+    {validation.message(name)}
   </label>;
 }
 
@@ -88,6 +90,8 @@ export function Reports({ admin }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [print, setPrint] = useState(null);
+  const outputPending = useRef(false);
+  const validation = useFieldValidation();
   const { columns, title, filters: filterKeys } = reports[type];
   const lookup = useData('/lookups');
   const path = '/reports/' + type;
@@ -99,11 +103,34 @@ export function Reports({ admin }) {
 
   function apply(values) {
     setError('');
+    validation.clear();
+    for (const key of filterKeys) {
+      const value = values[key]?.trim();
+      if (!value) continue;
+      const label = reportFilterLabels[key];
+      const lengthError = textError(value, label, ['q', 'customer'].includes(key) ? 200 : 160);
+      if (lengthError) return validation.invalid(key, lengthError);
+      if (['from', 'to'].includes(key) && !calendarDate(value, '1900-01-01', '9998-12-31')) {
+        return validation.invalid(key, label + ' must be a valid calendar date.');
+      }
+      if (['category', 'location'].includes(key) && !wholeNumber(value, 1, 4294967295)) {
+        return validation.invalid(key, 'Select a valid ' + label.toLowerCase() + '.');
+      }
+      if (Object.hasOwn(reportChoices, key) && !Object.hasOwn(reportChoices[key], value)) {
+        return validation.invalid(key, 'Select a valid ' + label.toLowerCase() + '.');
+      }
+    }
+    if (values.from && values.to && values.from > values.to) {
+      return validation.invalid('to', 'To Date must be on or after From Date.');
+    }
     setPage(1);
     setFilters(Object.fromEntries(filterKeys.filter(key => values[key]?.trim()).map(key => [key, values[key].trim()])));
   }
 
   async function output(mode) {
+    const limit = mode === 'print' ? reportPrintLimit : reportExportLimit;
+    if (outputPending.current || !result.data?.total || result.data.total > limit) return;
+    outputPending.current = true;
     setBusy(mode);
     setError('');
     try {
@@ -118,21 +145,22 @@ export function Reports({ admin }) {
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       }
     } catch (failure) { setError(failure.message); }
-    finally { setBusy(''); }
+    finally { outputPending.current = false; setBusy(''); }
   }
 
   const total = result.data?.total;
   return <section className="inventory-reports"><Page title="Reports"
     detail="Review current stock, historical movements, material records, and Excel synchronization.">
-    <form className="panel stack" onSubmit={event => { event.preventDefault(); apply(draft); }}>
+    <form className="panel stack" ref={validation.form} noValidate onChange={validation.clearField}
+      onSubmit={event => { event.preventDefault(); apply(draft); }}>
       <div className="report-filters">
         <label className="report-kind">Report Type<select value={type} disabled={!!busy} onChange={event => {
-          setType(event.target.value); setDraft({}); setFilters({}); setPage(1); setError('');
+          setType(event.target.value); setDraft({}); setFilters({}); setPage(1); setError(''); validation.clear();
         }}>
           {Object.entries(reports).filter(([key]) => admin || key !== 'synchronization').map(([key, row]) =>
             <option key={key} value={key}>{row.title}</option>)}
         </select></label>
-        {filterKeys.map(name => <ReportFilter key={name} name={name} type={type} lookups={lookup.data}
+        {filterKeys.map(name => <ReportFilter key={name} name={name} type={type} lookups={lookup.data} validation={validation}
           value={draft[name] ?? ''} onChange={event => setDraft(previous => ({ ...previous, [name]: event.target.value }))} />)}
       </div>
       {filterKeys.includes('from') && <small>Date filters use Singapore time.</small>}
