@@ -18,9 +18,9 @@ export function configureStockAlerts() {
   readiness = undefined;
 }
 
-export async function alertWritesAvailable(reader) {
+export async function alertWritesAvailable(reader, { fresh = false } = {}) {
   if (!configured) return false;
-  if (readiness && Date.now() < readiness.until) return readiness.available;
+  if (!fresh && readiness && Date.now() < readiness.until) return readiness.available;
   let available;
   try {
     await reader.execute('EXPLAIN ' + insertAlert, [0, 'low_stock']);

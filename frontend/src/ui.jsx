@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 
 export function Page({ title, detail, action, children }) {
   return <>
@@ -29,10 +29,12 @@ export function Table({ columns, rows, empty = 'No records found.', label, class
   return <div className={['table-wrap', className].filter(Boolean).join(' ')} tabIndex="0" role="region" aria-label={label || 'Table'}>
     <table><thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
       <tbody>{!rows.length && <tr><td colSpan={columns.length} className="empty">{empty}</td></tr>}
-        {rows.map(({ key, cells, onClick }) => <tr key={key} className={onClick ? 'clickable-row' : undefined}
+        {rows.map(({ key, cells, onClick, detail }) => <Fragment key={key}><tr className={onClick ? 'clickable-row' : undefined}
         onClick={onClick && (event => {
           if (!event.defaultPrevented && !event.target.closest('a,button,details,input,select,textarea')) onClick();
-        })}>{cells.map((cell, index) => <td key={index}>{cell ?? '—'}</td>)}</tr>)}</tbody>
+        })}>{cells.map((cell, index) => <td key={index}>{cell ?? '—'}</td>)}</tr>
+          {detail && <tr className="table-detail"><td colSpan={columns.length}>{detail}</td></tr>}
+        </Fragment>)}</tbody>
     </table>
   </div>;
 }
@@ -50,7 +52,8 @@ export function Badge({ children }) {
 }
 
 export function Confirm({ title, message, children, onClose, onConfirm, busy, disabled, error,
-  backLabel = 'Cancel', confirmLabel = 'Confirm', pendingLabel = 'Submitting…', variant = 'normal', className }) {
+  backLabel = 'Cancel', confirmLabel = 'Confirm', pendingLabel = 'Submitting…', variant = 'normal', className,
+  initialFocus, closeLabel, formId }) {
   const ref = useRef(null);
   const cancel = useRef(null);
   const id = useId();
@@ -59,24 +62,26 @@ export function Confirm({ title, message, children, onClose, onConfirm, busy, di
     const trigger = document.activeElement;
     const dialog = ref.current;
     dialog.showModal();
-    cancel.current?.focus({ preventScroll: true });
+    (initialFocus?.current || cancel.current)?.focus({ preventScroll: true });
     return () => {
       if (dialog.open) dialog.close();
       if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
-  }, []);
+  }, [initialFocus]);
   return <dialog ref={ref} className={['confirmation-dialog', className].filter(Boolean).join(' ')}
     aria-labelledby={id} aria-describedby={message ? messageId : undefined} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
   }}>
     <h2 id={id}>{title}</h2>
+    {closeLabel && <button type="button" className="dialog-close" aria-label={closeLabel} disabled={busy} onClick={onClose}>×</button>}
     {message && <p id={messageId}>{message}</p>}
     {children}<Notice error={error} />
     {busy && <span role="status" className="sr-only">{pendingLabel}</span>}
     <div className="actions"><button ref={cancel} type="button" disabled={busy} onClick={onClose}>{backLabel}</button>
-      <button type="button" className={variant === 'destructive' ? 'destructive' : 'primary'} disabled={busy || disabled}
-        onClick={onConfirm}>{busy ? pendingLabel : confirmLabel}</button>
+      <button type={formId ? 'submit' : 'button'} form={formId}
+        className={variant === 'destructive' ? 'destructive' : 'primary'} disabled={busy || disabled}
+        onClick={formId ? undefined : onConfirm}>{busy ? pendingLabel : confirmLabel}</button>
     </div>
   </dialog>;
 }

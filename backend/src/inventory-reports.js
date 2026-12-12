@@ -19,7 +19,7 @@ const totalsColumns = {
 };
 const datePattern = /^(?:19\d{2}|[2-9]\d{3})-\d{2}-\d{2}$/;
 
-function validateDate(value, label) {
+export function validateDate(value, label) {
   const date = new Date(value + 'T00:00:00Z');
   if (!datePattern.test(value) || value >= '9999-01-01' || isNaN(date) || date.toISOString().slice(0, 10) !== value) {
     throw new HttpError(400, label + ' must be a valid calendar date.');
@@ -46,7 +46,7 @@ export function validateReport(type, query, mode) {
   return { type, filters, page: integer(query.page ?? 1, 'Page', { max: 100000 }), mode };
 }
 
-function utcBoundary(value, next) {
+export function utcBoundary(value, next) {
   const time = Date.parse(value + 'T00:00:00+08:00') + (next ? 86400000 : 0);
   return new Date(time).toISOString().slice(0, 19).replace('T', ' ');
 }

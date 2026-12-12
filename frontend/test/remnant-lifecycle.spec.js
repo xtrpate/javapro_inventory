@@ -25,6 +25,9 @@ test('issues a remnant, reviews a child return, and disposes the available child
     if (path === '/api/lookups') return json({ categories: [], locations: [{ id: 3, name: 'Rack A', active: 1 }] });
     if (path === '/api/remnant-lifecycle') return json({ canManage: true });
     if (path === '/api/remnants') return json({ remnants: created ? [child] : [root], hasNext: false });
+    if (path === '/api/remnants/summary') return json({ total: created ? 2 : 1,
+      available: Number(root.status === 'available') + Number(created && child.status === 'available'), issued: Number(Boolean(issue)), consumed: 0 });
+    if (path === '/api/remnants/activity') return json({ events: [], hasNext: false });
     if (path === '/api/remnants/70') return json(root);
     if (path === '/api/remnants/71') return json(child);
     if (path === '/api/material-returns/sources') return json({ sources: [], hasNext: false });
@@ -82,7 +85,7 @@ test('issues a remnant, reviews a child return, and disposes the available child
   await page.getByRole('button', { name: 'Review return remnant' }).click();
   await page.getByRole('dialog', { name: 'Confirm Return Remnant' }).getByRole('button', { name: 'Return Remnant', exact: true }).click();
   await success.getByRole('link', { name: child.code }).click();
-  await page.getByRole('link', { name: child.code }).click();
+  await page.getByRole('link', { name: 'View Details for ' + child.code }).click();
   await expect(page.getByRole('link', { name: root.code })).toBeVisible();
   await page.getByRole('button', { name: 'Dispose Remnant', exact: true }).click();
   await page.getByRole('textbox', { name: 'Reason', exact: true }).fill('Damaged');

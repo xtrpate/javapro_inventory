@@ -6,7 +6,7 @@ import { dimensionKeys, dimensionLabel } from '../../shared/product-validation.j
 import { remnantForm, remnantGeometry } from '../../shared/remnant-geometry.js';
 import { RecordedGeometry } from './MaterialPreview.jsx';
 import { IssuedRemnantReturns } from './RemnantActions.jsx';
-import { Metric } from './Dashboard.jsx';
+import { InventorySummary } from './InventorySummary.jsx';
 import './material-returns.css';
 
 const sourcePath = '/material-returns/sources';
@@ -63,13 +63,7 @@ export function MaterialReturns({ admin }) {
   }
   return <Page title="Material Returns" detail="Review issued material, record returns, and track posted transactions.">
     <div className="stack inventory-dashboard material-returns">
-      <section className="dashboard-kpis return-kpis" aria-label="Material returns summary">
-        {metrics.map(([key, title, description]) => <Metric key={key} title={title}
-          value={summary.data?.[key] != null ? number(summary.data[key]) : summary.error || summary.data ? 'Unavailable' : '—'}>
-          {description}
-        </Metric>)}
-      </section>
-      {summary.error && <div><Notice error={summary.error} /><button type="button" onClick={summary.retry}>Retry summary</button></div>}
+      <InventorySummary label="Material returns summary" metrics={metrics} summary={summary} />
       <section className="panel stack" aria-label="Return Materials">
         <h2>Return Materials</h2>
         <div className="return-tabs" role="tablist" aria-label="Return source" onKeyDown={switchTab}>

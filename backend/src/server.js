@@ -3,8 +3,8 @@ import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { checkConnection, databaseIssue, db, transaction, withConnection } from './db.js';
-import { consolidatedDatabase, verifyConsolidatedSchema } from './schema.js';
+import { databaseIssue, db, transaction } from './db.js';
+import { consolidatedDatabase } from './schema.js';
 import { admin, authenticate, changePassword, hashPassword, signIn, signOut } from './auth.js';
 import { field, HttpError, integer, requestFields, username } from './validation.js';
 import { catalogueRouter } from './catalogue.js';
@@ -16,6 +16,8 @@ import { remnantLifecycleRouter } from './remnant-lifecycle.js';
 import { inventoryExcelRouter } from './inventory-excel-router.js';
 import { configureStockAlerts } from './stock-alerts.js';
 import { stockAlertRouter } from './stock-alert-router.js';
+import { baselineSigningKey } from './baseline-key.js';
+import { inventoryReadiness } from './readiness.js';
 
 const app = express();
 configureStockAlerts();
@@ -37,25 +39,11 @@ api.use((req, res, next) => {
 });
 api.use(express.json({ limit: '128kb', strict: true }));
 if (process.env.DB_NAME !== consolidatedDatabase) throw new Error('Set DB_NAME=javapro_inventory to start the application.');
-const integrationPending = 'Operational API integration for the inventory database is pending.';
+if (process.env.NODE_ENV === 'production' || process.env.DB_ENV === 'production') baselineSigningKey();
 api.get('/health/live', (_req, res) => res.json({ status: 'ok' }));
 async function inventoryHealth(res, databaseOnly = false) {
-  let connected = false;
-  try {
-    await withConnection(async connection => {
-      await checkConnection(connection);
-      connected = true;
-      await verifyConsolidatedSchema(connection);
-    });
-    if (!databaseOnly) {
-      return res.status(503).json({ status: 'unavailable', database: 'connected', schema: 'ready', error: integrationPending });
-    }
-    res.json({ status: 'ok', database: 'connected', schema: 'ready' });
-  } catch (error) {
-    console.error('Database readiness:', databaseIssue(error) || error.code || error.name);
-    res.status(503).json({ status: 'unavailable', database: connected ? 'connected' : 'unavailable',
-      schema: connected ? 'unavailable' : 'unchecked', error: 'The inventory database is unavailable.' });
-  }
+  const result = await inventoryReadiness(databaseOnly);
+  res.status(result.status === 'ok' ? 200 : 503).json(result);
 }
 api.get(['/health', '/health/ready'], (_req, res) => inventoryHealth(res));
 api.get('/health/database', (_req, res) => inventoryHealth(res, true));
@@ -102,7 +90,7 @@ api.patch('/users/:id', authenticate, admin, async (req, res) => {
   res.sendStatus(204);
 });
 api.use(catalogueRouter(), inventoryReadRouter(), inventoryWriteRouter(), materialReturnsRouter(), remnantsRouter(), remnantLifecycleRouter(), inventoryExcelRouter(), stockAlertRouter());
-api.use((_req, res) => res.status(503).json({ error: integrationPending }));
+api.use((_req, res) => res.status(404).json({ error: 'This API route is unavailable.' }));
 const dist = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
 if (existsSync(dist)) {
   app.use(express.static(dist, { maxAge: '1h' }));

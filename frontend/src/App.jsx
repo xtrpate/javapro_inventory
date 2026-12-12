@@ -8,13 +8,13 @@ import { Reports } from './Reports.jsx';
 import { Catalogue, Product, ProductEditor } from './catalogue.jsx';
 import { Inventory } from './Inventory.jsx';
 import { InventoryExcel } from './InventoryExcel.jsx';
-import { Lookups, Settings, Users } from './operations.jsx';
+import { Settings, Users } from './operations.jsx';
 import { AccountProfile } from './AccountProfile.jsx';
-import { PendingWorkflow } from './PendingWorkflow.jsx';
+import { Customers, LookupDirectory } from './CatalogueDirectories.jsx';
 import { MaterialReturns } from './MaterialReturns.jsx';
 import { RemnantDetails, RemnantInventory } from './RemnantInventory.jsx';
 import { Posting } from './posting.jsx';
-import { NotificationBell, Notifications } from './Notifications.jsx';
+import { NotificationBell, NotificationProvider, Notifications } from './Notifications.jsx';
 
 function LegacyStock() {
   const { search, state } = useLocation();
@@ -128,7 +128,7 @@ function AuthenticatedAccount({ user, onLogOut }) {
 }
 
 export function App() {
-  const { key: routeKey } = useLocation();
+  const { key: routeKey, pathname } = useLocation();
   const navigate = useNavigate();
   const [user, setUser] = useState(undefined);
   const [error, setError] = useState('');
@@ -168,7 +168,7 @@ export function App() {
     setUser(null);
     navigate('/login', { replace: true });
   }
-  return <Routes>
+  return <NotificationProvider key={user.id} enabled={user.stockAlerts === true || pathname === '/notifications'}><Routes>
     <Route element={<Workspace user={user} account={<AuthenticatedAccount key={routeKey} user={user} onLogOut={logOut} />} />}>
       <Route index element={<Dashboard admin={admin} />} />
       <Route path="/login" element={<Navigate to="/" replace />} />
@@ -179,8 +179,8 @@ export function App() {
       <Route path="/inventory/products/new" element={restricted(<ProductEditor />)} />
       <Route path="/inventory/products/:id" element={<Product admin={admin} />} />
       <Route path="/inventory/products/:id/edit" element={restricted(<ProductEditor />)} />
-      <Route path="/categories" element={<Lookups key="categories" type="categories" admin={admin} />} />
-      <Route path="/locations" element={<Lookups key="locations" type="locations" admin={admin} />} />
+      <Route path="/categories" element={<LookupDirectory key="categories" type="categories" admin={admin} />} />
+      <Route path="/locations" element={<LookupDirectory key="locations" type="locations" admin={admin} />} />
       <Route path="/opening-stock" element={restricted(<LegacyOpening />)} />
       <Route path="/stock-in" element={<StockIn admin={admin} />} />
       <Route path="/stock-out" element={<StockOut admin={admin} />} />
@@ -194,10 +194,10 @@ export function App() {
       <Route path="/import" element={restricted(<InventoryExcel />)} />
       <Route path="/reports" element={<Reports admin={admin} />} />
       <Route path="/notifications" element={<Notifications admin={admin} />} />
-      <Route path="/customers" element={<PendingWorkflow title="Customers" action="Add customer" detail="Customer records require an approved database structure." />} />
+      <Route path="/customers" element={<Customers />} />
       <Route path="/users" element={restricted(<Users user={user} />)} />
       <Route path="/settings" element={<Settings user={user} />} />
       <Route path="*" element={<div className="panel"><h1>Page not found</h1><Link to="/">Go to Dashboard</Link></div>} />
     </Route>
-  </Routes>;
+  </Routes></NotificationProvider>;
 }

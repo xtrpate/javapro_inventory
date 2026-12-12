@@ -70,7 +70,16 @@ Setup and diagnostics do not import or synchronize data, change credentials or g
 
 - From the root, `npm.cmd run dev` supervises Vite and Express and stops its own processes on Ctrl+C. `npm.cmd run dev:full` remains an alias. To run either separately, use `npm.cmd run dev:frontend` or `npm.cmd run dev:backend`. The frontend calls the same-origin `/api` path and receives no DB credentials.
 - `npm.cmd run doctor` reports the detected checkout, Node/npm, dependencies, root dotenv, required setting presence, database endpoint, key or TLS state, DB authentication, schema compatibility, port availability, and running HTTP health. From a subdirectory, invoke the script using its path, such as `node ../scripts/doctor.mjs`. Occupied default ports can mean an existing healthy server. Use its URL, stop it in its own terminal, or set different ports.
-- `/api/health/live` confirms Express is responding. `/api/health/database` checks authenticated connectivity and the schema contract. `/api/health/ready` continues to return HTTP 503 while the operational transaction endpoints remain gated.
+- `/api/health/live` confirms Express is responding. `/api/health/database` checks authenticated connectivity and the schema contract. `/api/health/ready` also checks grants for supported writes, administrator and session prerequisites, Excel signing, and production cookie configuration. Deferred capabilities appear under `unsupported`. A failing required capability returns HTTP 503.
+- After changing MySQL grants, refresh the backend connections before rechecking readiness. If a grant appears in MySQL yet readiness still returns HTTP 503, have the database administrator verify the effective permissions for the application account.
+
+## Excel baseline signing
+
+Run `node scripts/configure-excel-key.mjs` from the project root to provision a missing local key into the ignored root `.env` without printing it. New environments created through the setup helper already receive a random key. The command preserves an existing configured key.
+
+For deployment, generate 32 random bytes with your approved secret manager or Node's `crypto.randomBytes(32)` and store the 64-character hexadecimal encoding as `INVENTORY_BASELINE_KEY`. Supply it directly through the deployment secret provider to every authorized instance. Never put the value in build arguments, shell history, reports, or Git. Keep production, test, and personal development keys separate. A missing or invalid key prevents production startup and makes signed Excel operations unavailable in development.
+
+For rotation, pause synchronization, replace the key in the secret provider, and restart all participating instances together. Any workbook or staged proposal signed by the retired key requires a fresh signed export, preview, and approval. Reapply only intended changes against current stock. Previously committed batches and history remain available. Reports exported from the Reports page are unsigned.
 
 | Diagnostic | Resolution |
 | --- | --- |
@@ -104,7 +113,7 @@ All supplied catalogue counts matched. The production inventory reader matched a
 
 The backend suite passed 29 tests, including Stage 4.4.1 transaction engine regressions and portability coverage. The legacy write integration suite was skipped. Twenty retained frontend unit tests and seven browser regressions passed. Eleven browser scenarios were skipped for viewport or private-credential requirements. The browser regression responses used isolated API mocks. The separate live browser smoke used the actual health endpoints and sign-in page. Lint, production build, and PowerShell syntax checks passed.
 
-This verification covers one physical Windows computer. Node.js 24 execution, verified TLS to a shared MySQL server, and a full run on a second computer remain to be confirmed. Each new computer needs its own authorized MySQL connection and trusted public key or CA. Stage 4.4.1 transaction integration remains at its existing gate pending approval.
+This historical setup verification covered one physical Windows computer. Node.js 24 execution, verified TLS to a shared MySQL server, and a full run on a second computer remained unverified. Each new computer needs its own authorized MySQL connection and trusted public key or CA.
 
 ### Files changed
 

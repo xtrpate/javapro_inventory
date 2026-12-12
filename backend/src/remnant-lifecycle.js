@@ -18,13 +18,14 @@ const insertLine = `INSERT INTO material_return_lines (return_id,source_remnant_
   VALUES (?,?,?,1,?)`;
 const dispositions = ['unused', 'remnant', 'unusable'];
 
-export async function canManageRemnantLifecycle() {
+export async function canManageRemnantLifecycle(reader = db, creationAccess) {
   try {
-    await db.execute('EXPLAIN ' + updateRemnant, ['available', 0, '0']);
-    await db.execute('EXPLAIN ' + logEvent, ['0', '0', 0, 'issued', 0, null, null]);
-    await db.execute('EXPLAIN ' + insertLine, ['0', '0', 0, 'unused']);
-    await db.execute('EXPLAIN ' + insertChildRemnant, ['REM-CHECK', 0, '0', 0, '0']);
-    return await canCreateRemnant();
+    await reader.execute('EXPLAIN ' + updateRemnant, ['available', 0, '0']);
+    await reader.execute('EXPLAIN ' + logEvent, ['0', '0', 0, 'issued', 0, null, null]);
+    await reader.execute('EXPLAIN ' + insertReturn, ['RET-CHECK', '0', '0', 0, '', '0']);
+    await reader.execute('EXPLAIN ' + insertLine, ['0', '0', 0, 'unused']);
+    await reader.execute('EXPLAIN ' + insertChildRemnant, ['REM-CHECK', 0, '0', 0, '0']);
+    return creationAccess ?? await canCreateRemnant(reader);
   } catch (error) {
     if (['ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR'].includes(error.code)) return false;
     throw error;

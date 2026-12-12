@@ -1,10 +1,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { environmentFile, workspace } from '../backend/src/env.js';
 
 try {
   let template = readFileSync(resolve(workspace, '.env.example'), 'utf8');
+  template = template.replace(/^INVENTORY_BASELINE_KEY=$/m, 'INVENTORY_BASELINE_KEY=' + randomBytes(32).toString('hex'));
   const values = Object.entries(process.env).filter(([name]) => name.startsWith('JAVAPRO_SETUP_DB_'));
   for (const [name, value] of values) {
     const setting = name.slice('JAVAPRO_SETUP_'.length);

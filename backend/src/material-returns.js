@@ -92,11 +92,11 @@ async function sourceLines(reader, sourceId, includeSpecifications) {
   });
 }
 
-async function returnAccess() {
+export async function returnAccess(reader = db) {
   try {
-    await db.execute('EXPLAIN ' + returnHeader, ['RET-PREVIEW', '0', '0', 0, '', '0']);
-    await db.execute('EXPLAIN ' + returnLines + "(?,?,?,?,?,'unused')", ['0', '0', null, 0, 1]);
-    await db.execute('EXPLAIN ' + markPieces + '(?)', ['returned_full', '0']);
+    await reader.execute('EXPLAIN ' + returnHeader, ['RET-PREVIEW', '0', '0', 0, '', '0']);
+    await reader.execute('EXPLAIN ' + returnLines + "(?,?,?,?,?,'unused')", ['0', '0', null, 0, 1]);
+    await reader.execute('EXPLAIN ' + markPieces + '(?)', ['returned_full', '0']);
     return true;
   } catch (error) {
     if (['ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR'].includes(error.code)) return false;

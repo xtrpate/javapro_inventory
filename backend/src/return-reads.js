@@ -38,7 +38,7 @@ export const stockReturnProjectionParams = productUnits;
 
 // Count headers once, even if they contain several lines. Remnant-class returns
 // take precedence if a historical header contains more than one class.
-const postedReturnWhere = `m.kind IN ('return','remnant_return','disposal')
+export const postedReturnWhere = `m.kind IN ('return','remnant_return','disposal')
   AND NOT EXISTS(SELECT 1 FROM stock_movements rev WHERE rev.reversal_of=m.id)`;
 const returnProductJoins = `LEFT JOIN stock_movement_lines x ON x.id=rl.source_movement_line_id
   LEFT JOIN material_events e ON e.id=rl.source_remnant_issue_event_id LEFT JOIN remnants n ON n.id=e.remnant_id

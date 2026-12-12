@@ -5,10 +5,11 @@ import { HttpError, integer } from './validation.js';
 import { readUnifiedInventory } from './unified-inventory.js';
 import { readDashboard } from './dashboard.js';
 import { reportRouter } from './report-router.js';
+import { movementHistoryRouter, readMovementExtras } from './movement-history.js';
 
 export function inventoryReadRouter() {
   const router = Router();
-  router.use(reportRouter());
+  router.use(reportRouter(), movementHistoryRouter());
   router.get('/inventory', authenticate, async (req, res) => res.json(await readUnifiedInventory(req.query)));
   router.get('/dashboard', authenticate, async (_req, res) => res.json(await readDashboard()));
   router.get('/stock', authenticate, async (req, res) => {
@@ -36,32 +37,7 @@ export function inventoryReadRouter() {
       ORDER BY m.id DESC LIMIT 26 OFFSET ?`, [kind, kind, productId, productId, productId, productId, (page - 1) * 25]);
     const movements = result.slice(0, 25);
     const items = new Map(movements.map(movement => [movement.id, []]));
-    const createdRemnants = new Map();
-    const unusableItems = new Map();
-    const materialMovements = movements.filter(movement => ['remnant_return', 'remnant_out', 'disposal'].includes(movement.kind));
-    if (materialMovements.length) {
-      const ids = materialMovements.map(row => row.id);
-      const [records] = await db.execute(`SELECT e.movement_id,n.id,n.remnant_code AS code,e.event_type AS event
-        FROM material_events e JOIN remnants n ON n.id=e.remnant_id
-        WHERE e.movement_id IN (${ids.map(() => '?').join(',')}) AND (? IS NULL OR n.product_id=?)
-        ORDER BY e.id`, [...ids, productId, productId]);
-      for (const record of records) {
-        if (!createdRemnants.has(record.movement_id)) createdRemnants.set(record.movement_id, []);
-        createdRemnants.get(record.movement_id).push({ id: record.id, code: record.code, event: record.event });
-      }
-    }
-    const disposals = materialMovements.filter(row => row.kind === 'disposal').map(row => row.id);
-    if (disposals.length) {
-      const [records] = await db.execute(`SELECT r.posting_movement_id AS movement_id,x.id,p.sku,p.name,x.quantity,p.stock_unit
-        FROM material_returns r JOIN material_return_lines x ON x.return_id=r.id
-        JOIN stock_movement_lines s ON s.id=x.source_movement_line_id JOIN products p ON p.id=s.product_id
-        WHERE r.posting_movement_id IN (${disposals.map(() => '?').join(',')}) AND x.disposition='unusable'
-          AND (? IS NULL OR p.id=?) ORDER BY x.id`, [...disposals, productId, productId]);
-      for (const item of records) {
-        if (!unusableItems.has(item.movement_id)) unusableItems.set(item.movement_id, []);
-        unusableItems.get(item.movement_id).push(item);
-      }
-    }
+    const { remnantEvents: createdRemnants, unusableItems } = await readMovementExtras(movements, productId);
     if (movements.length) {
       const ids = movements.map(movement => movement.id);
       const [lines] = await db.execute(`SELECT x.id,x.movement_id,x.product_id,x.location_id,p.sku,p.name,p.stock_unit,

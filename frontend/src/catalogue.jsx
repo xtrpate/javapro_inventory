@@ -4,6 +4,7 @@ import { api, useData } from './api.js';
 import { Badge, Data, Notice, Page, Pager, ProductLink, Table, number, recordChange, useConfirmation } from './ui.jsx';
 import { MaterialPreview } from './MaterialPreview.jsx';
 import { ProductTransactions } from './ProductTransactions.jsx';
+import { CatalogueLayout, DirectoryFooter, useDirectoryParams } from './CatalogueDirectories.jsx';
 
 import { dimensionKeys, dimensionLabel, geometryError, productFields, productForms, productLimits, productUnits, sameDecimal } from '../../shared/product-validation.js';
 
@@ -11,6 +12,81 @@ const sizes = [['length_mm','Length'],['width_mm','Width'],['height_mm','Height'
 export const labelFor = value => value ? value.split(/[_ ]+/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : '—';
 
 export function Catalogue({ admin, search }) {
+  return search ? <SearchCatalogue admin={admin} search={search} /> : <ProductDirectory admin={admin} />;
+}
+
+const catalogueMetrics = [
+  ['total', 'Total Products', 'All registered catalogue items'],
+  ['active', 'Active Products', 'Products available for inventory operations'],
+  ['inactive', 'Inactive Products', 'Products currently deactivated'],
+  ['uncategorized', 'Uncategorized Products', 'Products requiring classification'],
+];
+const pageSizes = [10, 25, 50, 100];
+
+function ProductDirectory({ admin }) {
+  const location = useLocation();
+  const { params, page, change, clear } = useDirectoryParams();
+  const q = params.get('q') || '';
+  const category = params.get('category') || '';
+  const storage = params.get('location') || '';
+  const status = params.get('status') || '';
+  const sort = params.get('sort') === 'name' ? 'name' : 'sku';
+  const requestedSize = Number(params.get('pageSize'));
+  const pageSize = pageSizes.includes(requestedSize) ? requestedSize : 25;
+  const back = location.pathname + location.search;
+  const lookups = useData('/lookups');
+  const summary = useData('/products/summary');
+  const state = useData('/products?' + new URLSearchParams({ q, category, location: storage, status, sort, page, pageSize }));
+  const filtered = Boolean(q.trim() || category || storage || status);
+  const select = key => event => change(key, event.target.value);
+
+  return <CatalogueLayout title="Product Master" metrics={catalogueMetrics} summary={summary}
+    subtitle="Manage product information, categories, material specifications, and default storage locations."
+    action={admin && <Link className="button primary directory-add" to="/products/new" state={{ back }}>
+      <span aria-hidden="true">+</span>Add Product</Link>}>
+    <section className="panel stack" aria-label="Product Directory">
+      <h2>Product Directory</h2>
+      <div className="directory-filters product-directory-filters">
+        <label>Search Products<input type="search" value={q} maxLength={200} onChange={select('q')}
+          placeholder="Search SKU, product name, material, or machinery" /></label>
+        <label>Category<select aria-label="Category" value={category} onChange={select('category')}>
+          <option value="">All categories</option>
+          {lookups.data?.categories.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></label>
+        <label>Default Storage Location<select aria-label="Default Storage Location" value={storage} onChange={select('location')}>
+          <option value="">All locations</option>
+          {lookups.data?.locations.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        </select></label>
+        <label>Product Status<select aria-label="Product Status" value={status} onChange={select('status')}>
+          <option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
+        </select></label>
+        <label>Sort By<select aria-label="Sort By" value={sort} onChange={select('sort')}>
+          <option value="sku">SKU</option><option value="name">Product name</option>
+        </select></label>
+        <button type="button" onClick={clear} disabled={!filtered && sort === 'sku' && pageSize === 25}>Clear Filters</button>
+      </div>
+      {lookups.error && <Data state={lookups} />}
+      <Data state={state}>{data => <>
+        <Table label="Product directory records" className="return-table directory-table product-directory-table" showEmptyHeader
+          columns={['SKU', 'Product Name', 'Category', 'Default Storage Location', 'Material Form', 'Unit', 'Status', 'Actions']}
+          empty={filtered ? 'No products match the selected filters.' : 'No products have been registered.'}
+          rows={data.products.map(row => ({ key: row.id, cells: [
+            <ProductLink id={row.id} back={back}>{row.sku}</ProductLink>, <strong>{row.name}</strong>,
+            row.category || null, row.default_location || null, labelFor(row.material_form), labelFor(row.stock_unit),
+            <Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
+            <div className="actions directory-actions">
+              <Link className="button return-action" to={'/products/' + row.id} state={{ back }}>View</Link>
+              {admin && <Link className="button return-action" to={'/products/' + row.id + '/edit'} state={{ back }}>Edit</Link>}
+            </div>,
+          ] }))} />
+        <DirectoryFooter page={page} pageSize={pageSize} total={data.total} shown={data.products.length} name="products"
+          pageOptions={pageSizes} onPageSize={select('pageSize')} onPageChange={value => change('page', value)} />
+      </>}</Data>
+    </section>
+  </CatalogueLayout>;
+}
+
+function SearchCatalogue({ admin, search }) {
   const location = useLocation();
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('page')) || 1);

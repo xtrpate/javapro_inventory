@@ -1,0 +1,39 @@
+.catalogue-directory .directory-filters {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1.75fr) repeat(3, minmax(7rem, 1fr)) auto;
+  align-items: end;
+  gap: 12px;
+}
+.catalogue-directory .product-directory-filters {
+  grid-template-columns: minmax(13rem, 1.8fr) repeat(4, minmax(7rem, 1fr)) auto;
+}
+.catalogue-directory .directory-filters > label { min-width: 0; }
+.catalogue-directory .directory-filters > label:only-child { grid-column: 1 / -1; }
+.directory-footer, .directory-pagination {
+  display: flex; flex-wrap: wrap; align-items: end; gap: 12px;
+}
+.directory-footer { justify-content: space-between; }
+.directory-footer > p { align-self: center; margin: 0; font-size: .87rem; color: var(--muted); }
+.directory-pagination .pager { margin: 0; }
+.directory-pagination label { font-size: .85rem; }
+.directory-table .directory-actions { flex-wrap: nowrap; justify-content: start; }
+.directory-table.product-directory-table td:nth-child(2) { white-space: normal; min-width: 10rem; }
+.confirmation-dialog.lookup-dialog { width: min(28rem, calc(100% - 24px)); }
+.lookup-dialog h2 { margin-inline-end: 44px; }
+.lookup-dialog .dialog-close {
+  position: absolute; inset: 16px 16px auto auto; padding: 0;
+  min-width: 40px; min-height: 40px; font-size: 1.3rem; line-height: 1;
+}
+@container (max-width: 950px) {
+  .catalogue-directory .directory-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .catalogue-directory .directory-filters > :first-child { grid-column: span 2; }
+  .catalogue-directory .directory-filters > :only-child { grid-column: 1 / -1; }
+}
+@container (max-width: 560px) {
+  .catalogue-directory .directory-filters { grid-template-columns: minmax(0, 1fr); }
+  .catalogue-directory .directory-filters > :first-child { grid-column: auto; }
+  .catalogue-directory .directory-filters > button { justify-self: start; }
+  .directory-pagination { align-items: start; }
+}
+.directory-add { display: inline-flex; align-items: center; gap: 6px; }
+.catalogue-directory .directory-pending { background: #f2f5fa; border-color: var(--line); color: var(--navy); }

@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { catalogueDirectoryRouter } from './catalogue-directory.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { admin, authenticate } from './auth.js';
 import { db, transaction } from './db.js';
@@ -158,6 +159,7 @@ async function createProduct(input, actorId) {
 
 export function catalogueRouter() {
   const router = Router();
+  router.use(catalogueDirectoryRouter());
   router.get('/lookups', authenticate, async (_req, res) => {
     const [[categories], [locations]] = await Promise.all(lookupTables.map(table => db.query('SELECT id,name,active FROM ' + table + ' ORDER BY name,id')));
     res.json({ categories, locations, catalogue: { forms, units, labels } });
@@ -196,12 +198,14 @@ export function catalogueRouter() {
     const category = req.query.category ? idField(req.query.category, 'Category') : null;
     const location = req.query.location ? idField(req.query.location, 'Storage location') : null;
     const page = integer(req.query.page ?? 1, 'Page', { max: 100000 });
+    const pageSize = integer(req.query.pageSize ?? 25, 'Page size', { max: 100 });
+    if (![10, 25, 50, 100].includes(pageSize)) throw new HttpError(400, 'Select a supported page size.');
     if (![undefined, '', 'true', 'false'].includes(req.query.active) ||
         ![undefined, '', 'active', 'inactive'].includes(req.query.status)) throw new HttpError(400, 'Select a product status.');
     if (![undefined, '', 'sku', 'name'].includes(req.query.sort)) throw new HttpError(400, 'Select a product sort order.');
     const active = req.query.active === 'true' ? true : req.query.status === 'inactive' ? false : req.query.status === 'active' ? true : null;
     const sort = req.query.sort === 'name' ? 'p.name,p.sku,p.id' : 'p.sku,p.id';
-    const from = `FROM products p JOIN categories c ON c.id=p.category_id LEFT JOIN locations l ON l.id=p.default_location_id
+    const from = `FROM products p LEFT JOIN categories c ON c.id=p.category_id LEFT JOIN locations l ON l.id=p.default_location_id
       WHERE (? IS NULL OR p.category_id=?) AND (? IS NULL OR p.default_location_id=?) AND (? IS NULL OR p.active=?)`;
     const args = [category, category, location, location, active, active];
     const words = q ? q.split(/\s+/).slice(0, 20) : [];
@@ -211,10 +215,10 @@ export function catalogueRouter() {
     const [[products], [[{ total }]]] = await Promise.all([
       db.execute('SELECT p.id,p.sku,p.name,p.active,p.material_form,p.material_grade,p.stock_unit,c.name AS category,l.name AS default_location,p.machinery, ' +
         '(SELECT b.quantity FROM (' + productBalances + ') b WHERE b.product_id=p.id) AS available_quantity ' +
-        from + match + ' ORDER BY ' + sort + ' LIMIT 25 OFFSET ?', [...params, (page - 1) * 25]),
+        from + match + ' ORDER BY ' + sort + ' LIMIT ? OFFSET ?', [...params, pageSize, (page - 1) * pageSize]),
       db.execute('SELECT COUNT(*) AS total ' + from + match, params),
     ]);
-    res.json({ products, total: Number(total), page });
+    res.json({ products, total: Number(total), page, pageSize });
   });
   router.get('/products/:id', authenticate, async (req, res) => {
     const id = idField(req.params.id, 'Product');

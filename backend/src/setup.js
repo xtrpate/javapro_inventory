@@ -93,7 +93,7 @@ try {
         const [[history]] = await connection.query('SELECT COUNT(*) AS entries FROM schema_migrations');
         const [[account]] = await connection.query("SELECT EXISTS(SELECT 1 FROM users WHERE role='admin' AND active=TRUE) AS present");
         console.log('Verified all ' + tables.length + ' consolidated table definitions.');
-        console.log('Recorded migrations: ' + history.entries + '. Inventory integration is pending.');
+        console.log('Recorded migrations: ' + history.entries + '. Use /api/health/ready for operational status.');
         console.log(Number(account.present) ? 'An active administrator exists.' : 'No active administrator exists.');
       });
     } else {

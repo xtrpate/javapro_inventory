@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { withConnection } from './db.js';
 import { catalogueColumns, catalogueProductInput } from './catalogue.js';
@@ -8,9 +8,9 @@ import { productBalances, productStockStatus } from './stock-classification.js';
 import { dimensionKeys, productForms, productUnits, sameDecimal } from '../../shared/product-validation.js';
 import { inventoryColumns, suggestMapping } from '../../shared/inventory-workbook.js';
 import { mappedValue, maxWorkbookColumns, maxWorkbookRows, styledSheet } from './inventory-workbook.js';
+import { baselineSigningKey as signingKey } from './baseline-key.js';
 
 const maxId = 4294967295;
-const ephemeralKey = randomBytes(32);
 const catalogueMap = {
   name: 'name', category: 'category_id', defaultLocation: 'default_location_id', materialForm: 'material_form',
   materialGrade: 'material_grade', stockUnit: 'stock_unit', unitCost: 'unit_cost', reorderLevel: 'reorder_level',
@@ -51,12 +51,6 @@ export function inventorySnapshot() {
   });
 }
 
-function signingKey() {
-  const configured = process.env.INVENTORY_BASELINE_KEY;
-  if (!configured) return ephemeralKey;
-  if (!/^[a-f0-9]{64}$/i.test(configured)) throw new HttpError(503, 'The Excel baseline signing key is misconfigured.');
-  return Buffer.from(configured, 'hex');
-}
 const sign = (payload, key) => createHmac('sha256', key).update('javapro-inventory-v1:').update(payload).digest();
 
 function signRow(values, key) {

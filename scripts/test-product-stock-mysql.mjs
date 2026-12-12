@@ -15,12 +15,12 @@ const testUser = 'javapro_test_product_stock';
 const writeGrants = {
   import_batches: 'INSERT (digest,source_name,user_id,payload,kind), UPDATE (status,approved_by_user_id,approved_at,committed_at,payload)',
   import_batch_rows: 'INSERT (batch_id,sheet_name,source_row_number,raw_json,product_id,location_id,exported_quantity,uploaded_quantity,baseline_balance_version,adjustment_quantity,validation_status,validation_message), UPDATE (validation_status,posted_movement_line_id)',
-  categories: 'INSERT (name)',
+  categories: 'INSERT (name), UPDATE (name, active)',
   locations: 'INSERT (name), UPDATE (name,active)',
   stock_alerts: 'INSERT (product_id,alert_type), UPDATE (alert_type,revision,last_changed_at,resolved_at)',
   stock_alert_reads: 'INSERT (alert_id,user_id,read_revision), UPDATE (read_revision,read_at)',
   products: 'INSERT (sku,name,category_id,default_location_id,description,material_form,material_grade,stock_unit,remnant_tracking_enabled,length_mm,width_mm,height_mm,diameter_mm,thickness_mm,wall_thickness_mm,second_leg_mm,machinery,unit_cost,reorder_level), UPDATE (sku,name,category_id,default_location_id,description,material_form,material_grade,stock_unit,remnant_tracking_enabled,length_mm,width_mm,height_mm,diameter_mm,thickness_mm,wall_thickness_mm,second_leg_mm,machinery,unit_cost,reorder_level,active,updated_at)',
-  users: 'INSERT (username,password_hash,role)',
+  users: 'INSERT (username,password_hash,role,display_name), UPDATE (active,password_hash,updated_at)',
   sessions: 'INSERT (expires_at,token_hash,user_id), DELETE',
   reference_sequences: 'INSERT (sequence_key,next_value), UPDATE (next_value)',
   stock_balances: 'INSERT (location_id,product_id,quantity,has_movement,version), UPDATE (quantity,has_movement,version)',
@@ -138,7 +138,8 @@ try {
     cwd: workspace, stdio: 'inherit', windowsHide: true,
     env: { ...process.env, NODE_ENV: 'test', DB_ENV: 'integration', DB_HOST: '127.0.0.1', DB_PORT: String(port),
       DB_NAME: database, DB_USER: testUser, DB_PASSWORD: testPassword, DB_SERVER_PUBLIC_KEY: '', DB_SERVER_PUBLIC_KEY_FILE: keyFile,
-      DB_SERVER_PUBLIC_KEY_SHA256: '', DB_TLS_CA: '', COOKIE_SECURE: 'false', JAVAPRO_PRODUCT_STOCK_MYSQL: '1' },
+      DB_SERVER_PUBLIC_KEY_SHA256: '', DB_TLS_CA: '', COOKIE_SECURE: 'false',
+      INVENTORY_BASELINE_KEY: randomBytes(32).toString('hex'), JAVAPRO_PRODUCT_STOCK_MYSQL: '1' },
   });
   const [code] = await once(test, 'exit');
   process.exitCode = code ?? 1;

@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
 import { compareWorksheet, exportInventoryWorkbook } from '../src/inventory-sync.js';
 import { readInventoryWorkbook } from '../src/inventory-workbook.js';
 import { inventoryColumns, suggestMapping } from '../../shared/inventory-workbook.js';
+import { baselineKeyState, baselineSigningKey } from '../src/baseline-key.js';
+
+process.env.INVENTORY_BASELINE_KEY = randomBytes(32).toString('hex');
 
 const product = { id: 10, sku: '0001', name: '=HYPERLINK("test")', category_id: 1, default_location_id: 2, material_form: 'plate',
   material_grade: 'Inox Ø', stock_unit: 'plates', active: 1, posted: 1, tracked: 0, remnant_tracking_enabled: 0,
@@ -49,6 +54,35 @@ test('signed Excel export separates location quantities, preserves exact values,
   assert.equal(compareWorksheet(sheet, 1, undefined, snapshot).rows[0].baseline, 'invalid');
   token.value = null;
   assert.equal(compareWorksheet(sheet, 1, undefined, snapshot).rows[0].baseline, 'missing');
+});
+
+test('Excel baseline survives a process restart with the same key and rejects rotated or altered signatures', async () => {
+  const { sheets: [sheet] } = await readInventoryWorkbook(await exportInventoryWorkbook(snapshot));
+  sheet.getRow(2).getCell(col('quantity')).value = 7;
+  const workbook = sheet.workbook;
+  const input = () => workbook.xlsx.writeBuffer();
+  const child = `
+    import { readFileSync } from 'node:fs';
+    import { compareWorksheet } from ${JSON.stringify(new URL('../src/inventory-sync.js', import.meta.url).href)};
+    import { readInventoryWorkbook } from ${JSON.stringify(new URL('../src/inventory-workbook.js', import.meta.url).href)};
+    const { sheets: [first] } = await readInventoryWorkbook(readFileSync(0));
+    const row = compareWorksheet(first, 1, undefined, ${JSON.stringify(snapshot)}).rows[0];
+    console.log(row.baseline, row.status);
+  `;
+  const verify = async key => execFileSync(process.execPath, ['--input-type=module', '-e', child], {
+    input: await input(), env: { ...process.env, INVENTORY_BASELINE_KEY: key }, encoding: 'utf8',
+  }).trim();
+  const key = process.env.INVENTORY_BASELINE_KEY;
+  assert.equal(await verify(key), 'verified quantity_increase');
+  assert.equal(await verify(randomBytes(32).toString('hex')), 'invalid conflict');
+  const cell = sheet.getRow(2).getCell(col('baseline'));
+  cell.value = (cell.value.startsWith('A') ? 'B' : 'A') + cell.value.slice(1);
+  assert.equal(await verify(key), 'invalid conflict');
+  for (const configuration of ['', 'bad', '00'.repeat(32), 'abcd'.repeat(16)]) {
+    const env = { INVENTORY_BASELINE_KEY: configuration };
+    assert.notEqual(baselineKeyState(env), 'configured');
+    assert.throws(() => baselineSigningKey(env), { status: 503 });
+  }
 });
 
 test('column mapping and row validation reject guessing, duplicate locations, formulas and unsupported quantities', () => {

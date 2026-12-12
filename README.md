@@ -18,7 +18,7 @@ The setup script installs locked dependencies, creates a root `.env` only when a
 
 ## Stage 4 database verification and account setup on Windows
 
-The backend verifies the existing `javapro_inventory` database using the application account. Stages 4.2 and 4.3 open the account, catalogue, and lookup routes. Stage 4.3.1 adds verified, authenticated reads for recorded balances, movement history, dashboard activity and stock reconciliation. Transaction, remnant, import, customer, notification and other later-stage writes remain unavailable.
+The backend verifies the existing `javapro_inventory` database using the application account. Supported operations include account and catalogue management, stock posting, material returns, remnant lifecycle, Excel synchronization, and notifications. Operational availability depends on configuration and scoped database grants.
 
 MySQL Configurator can install MySQL Community Server as a Windows service. Check it with `Get-Service '*mysql*'`. For local MySQL, configure a **Standard TCP/IP** Workbench connection to the intended local endpoint, typically `127.0.0.1:3306`. [MySQL installation](https://dev.mysql.com/doc/refman/26.10/en/windows-installation.html) · [Workbench TCP/IP setup](https://dev.mysql.com/doc/workbench/en/wb-mysql-connections-methods-standard.html)
 
@@ -39,11 +39,11 @@ npm.cmd run db:check
 
 `db:check` compares all 21 live table definitions with the [verified schema contract](database/schema/javapro_inventory.sql), then reports the recorded migration count and whether an active administrator exists. Treat the contract as reference SQL. The historical migration command is disabled for `javapro_inventory`. Use `npm.cmd run dev:backend` to check the API endpoints.
 
-| Endpoint | Status on the verified Stage 4.1 database |
+| Endpoint | Status |
 | --- | --- |
 | `/api/health/live` | HTTP 200 when Express is serving requests |
 | `/api/health/database` | HTTP 200 after the database connection and schema checks pass |
-| `/api/health/ready`, `/api/health` | HTTP 503 while stock workflow integration is pending |
+| `/api/health/ready`, `/api/health` | HTTP 200 when supported capabilities pass actual configuration, database, schema, and permission checks. HTTP 503 identifies unavailable capabilities. |
 
 If a schema definition changes, review its impact on the backend before updating the reference contract. Keep maintenance credentials separate from the application account.
 
@@ -107,10 +107,10 @@ Signed-in users can open Product Master, Inventory, and Product Search. Administ
 
 ## Current workflow availability
 
-Dashboard counts and charts use verified API data. Main Inventory shows registered products, their recorded balances, and uninitialized stock status. Stock In History and Movements use the same receipt entries. Reports can export stock reconciliation as CSV when there are results. Manual stock posting, reversals, transfers, adjustments, returns, remnants, notifications, customers, Excel imports, and workbook report export remain gated. See the [product quantity and Stock In report](docs/product-quantity-stock-in-report.md).
+Dashboard and Main Inventory share the stock classification rules. Stock In History and Movements use the same ledger entries. Reports support filtered Excel downloads and print previews. Irregular geometry, cutouts, transaction reversals, and Customer Master remain deferred.
 
 ## Verification and deployment
 
 `npm.cmd test` runs backend validation, authentication, catalogue and inventory-read tests. The older write-capable integration test requires a separate legacy harness and must never be targeted at the live database. Frontend checks use `npm.cmd run lint`, `npm.cmd run build` and the integrated Playwright suites. Run `npm.cmd run db:transition:verify` with the masked password procedure in the transition report for live browser and catalogue verification.
 
-The Dockerfile builds the frontend and packages Express. The server requires `DB_NAME=javapro_inventory` and checks the provisioned schema without applying migrations. For HTTPS deployments, set `COOKIE_SECURE=true`. Keep the operational readiness endpoint at HTTP 503 until the gated workflows are integrated.
+The Dockerfile builds the frontend and packages Express. The server requires `DB_NAME=javapro_inventory` and checks the provisioned schema without applying migrations. For HTTPS deployments, set `COOKIE_SECURE=true` and provision `INVENTORY_BASELINE_KEY` through the deployment secret store before starting Express. See the [Excel key runbook](docs/multi-device-development-setup.md#excel-baseline-signing).

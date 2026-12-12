@@ -18,7 +18,7 @@ test('product transfer reviews balances and leaves unsaved product metadata inta
     if (pathname === '/api/products/12' && req.method() === 'GET') return route.fulfill({ json: item });
     if (pathname === '/api/inventory') return route.fulfill({ json: { products: [{ ...item, stock_status: 'in_stock',
       available_quantity: counts[0] + counts[1], locations: locations.map((row, index) => ({ ...row, quantity: counts[index], version: versions[index] })) }] } });
-    if (pathname === '/api/movements') return route.fulfill({ json: { movements: [], hasNext: false } });
+    if (pathname === '/api/movements/history') return route.fulfill({ json: { movements: [], hasNext: false } });
     if (pathname === '/api/products/12/movements') {
       writes++;
       if (req.postDataJSON().requestedTotal) {

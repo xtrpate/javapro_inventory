@@ -21,10 +21,10 @@ function proposalDigest(payload, rows) {
       : value)).digest('hex');
 }
 
-export async function syncPostingAvailable() {
+export async function syncPostingAvailable(reader = db) {
   try {
-    await db.execute('EXPLAIN ' + updateBatch, ['previewed', null, null, null, '{}', 0]);
-    await db.execute('EXPLAIN ' + updateRow, [null, 0]);
+    await reader.execute('EXPLAIN ' + updateBatch, ['previewed', null, null, null, '{}', 0]);
+    await reader.execute('EXPLAIN ' + updateRow, [null, 0]);
     return true;
   } catch (error) {
     if (['ER_TABLEACCESS_DENIED_ERROR', 'ER_COLUMNACCESS_DENIED_ERROR'].includes(error.code)) return false;

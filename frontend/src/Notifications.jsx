@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import IconBell from '@tabler/icons-react/icons/IconBell';
 import { alertsChanged, api, useData } from './api.js';
@@ -21,13 +21,16 @@ function useAlertData(path) {
   return state;
 }
 
-export function NotificationBell({ enabled }) {
-  if (!enabled) return <BellLink />;
-  return <LiveBell />;
+const NotificationSummary = createContext(null);
+
+export function NotificationProvider({ enabled, children }) {
+  const summary = useAlertData(enabled ? base + '/summary' : null);
+  return <NotificationSummary.Provider value={summary}>{children}</NotificationSummary.Provider>;
 }
 
-function LiveBell() {
-  const { data, error } = useAlertData(base + '/summary');
+export function NotificationBell({ enabled }) {
+  const { data, error } = useContext(NotificationSummary);
+  if (!enabled) return <BellLink />;
   return <BellLink unread={data?.unread} unavailable={Boolean(error)} />;
 }
 
@@ -48,7 +51,7 @@ export function Notifications({ admin }) {
   const [message, setMessage] = useState('');
   const pending = useRef(false);
   const state = useAlertData(base + '?' + new URLSearchParams({ status: filter, page }));
-  const summary = useAlertData(base + '/summary');
+  const summary = useContext(NotificationSummary);
   const confirmation = useConfirmation();
 
   async function mark(path, body) {

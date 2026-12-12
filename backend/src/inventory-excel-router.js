@@ -18,7 +18,7 @@ const throttle = rateLimit({ windowMs: 60_000, limit: 20, standardHeaders: 'draf
   message: { error: 'Too many workbook requests. Try again in a minute.' } });
 const publicRow = ({ input: _input, ...row }) => row;
 
-async function stagingAvailable(reader) {
+export async function stagingAvailable(reader) {
   try {
     await reader.execute('EXPLAIN ' + batchInsert, ['0'.repeat(64), 'preview.xlsx', 0, '{}']);
     await reader.execute('EXPLAIN ' + rowInsert + rowPlaceholders, [0, 'Inventory', 2, '{}', null, null, null, null, null, null, 'pending', null]);

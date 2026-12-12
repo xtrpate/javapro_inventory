@@ -939,4 +939,98 @@ test('product registration commits one receipt and rolls back all rows on postin
       assert.ok(info.getColumn(2).values.includes('Report fixtures'));
       assert.ok(!headers.includes('JAVAPRO Baseline'));
     });
+
+    await t.test('movement and remnant readers summarize complete records and allow staff to filter history', async () => {
+      const read = (path, cookie = staff) => fetch(origin + path, { headers: { Cookie: cookie } });
+      for (const path of ['/movements/summary', '/movements/history', '/movements/1/lines', '/remnants/summary', '/remnants/activity']) {
+        assert.equal((await read(path, '')).status, 401);
+        assert.equal((await read(path)).status, 200);
+      }
+      const [movements] = await db.query('SELECT id,kind FROM stock_movements');
+      const [[returns]] = await db.query(`SELECT COUNT(*) AS n FROM material_returns r JOIN stock_movements m ON m.id=r.posting_movement_id
+        LEFT JOIN stock_movements reversed ON reversed.reversal_of=m.id
+        WHERE m.kind IN ('return','remnant_return','disposal') AND reversed.id IS NULL`);
+      assert.deepEqual(await get('/movements/summary'), { total: movements.length,
+        stockIn: movements.filter(row => row.kind === 'in').length, stockOut: movements.filter(row => row.kind === 'out').length,
+        returns: Number(returns.n) });
+      const history = await get('/movements/history?kind=opening&from=2020-01-02&to=2020-01-02&user=receipt-admin');
+      assert.ok(history.movements.length >= 2);
+      assert.ok(history.movements.every(row => row.kind === 'opening' && row.lines === undefined));
+      const skuHistory = await get('/movements/history?kind=transfer&q=000070');
+      assert.deepEqual(skuHistory.movements.map(row => row.lineCount), [2]);
+      const [transfer] = skuHistory.movements;
+      const [plate] = await db.execute("SELECT id FROM products WHERE sku='000070'");
+      const lines = await get('/movements/' + transfer.id + '/lines?productId=' + plate[0].id);
+      assert.deepEqual(lines.lines.map(line => line.quantity_delta).sort(), [-2, 2]);
+      assert.equal(lines.hasNext, false);
+      assert.equal((await read('/movements/history?from=2026-02-30')).status, 400);
+      assert.equal((await read('/movements/history?kind=excel')).status, 400);
+
+      const [remnants] = await db.query(`SELECT r.status,p.active AND l.active AS eligible FROM remnants r
+        JOIN products p ON p.id=r.product_id JOIN locations l ON l.id=r.location_id`);
+      assert.deepEqual(await get('/remnants/summary'), { total: remnants.length,
+        available: remnants.filter(row => row.status === 'available' && Number(row.eligible)).length,
+        issued: remnants.filter(row => row.status === 'issued').length, consumed: remnants.filter(row => row.status === 'consumed').length });
+      const { events } = await get('/remnants/activity?type=created');
+      assert.ok(events.length > 0 && events.every(row => row.event_type === 'created'));
+      const [event] = events;
+      const filtered = await get('/remnants/activity?type=created&q=' + encodeURIComponent(event.code));
+      assert.ok(filtered.events.some(row => row.id === event.id));
+      assert.equal((await read('/remnants/activity?type=unknown')).status, 400);
+    });
+
+    await t.test('catalogue directories keep default assignment, physical stock, and product metrics distinct', async () => {
+      async function read(path, cookie = staff) {
+        const response = await fetch(origin + path, { headers: { Cookie: cookie } });
+        assert.equal(response.status, 200);
+        return response.json();
+      }
+      for (const path of ['/products/summary', '/categories/directory', '/locations/directory']) {
+        const unauthorized = await fetch(origin + path);
+        assert.equal(unauthorized.status, 401);
+        await read(path);
+      }
+      assert.equal((await send('/categories', { name: 'Unauthorized test' }, staff)).status, 403);
+      assert.equal((await send('/locations', { name: 'Unauthorized test' }, staff)).status, 403);
+      const categoryResponse = await send('/categories', { name: 'Uncategorized' });
+      assert.equal(categoryResponse.status, 201);
+      const { id: category } = await categoryResponse.json();
+      const racks = {};
+      for (const index of [1, 10, 2]) {
+        const created = await send('/locations', { name: 'Catalogue Rack ' + index });
+        assert.equal(created.status, 201);
+        racks[index] = (await created.json()).id;
+      }
+      const before = await read('/products/summary');
+      const registered = await send('/products', { ...metadata, categoryId: category, locationId: racks[1],
+        sku: 'DIRECTORY-ONLY', name: 'Directory fixture', unitCost: '0', quantity: '3', requestId: randomUUID() });
+      assert.equal(registered.status, 201);
+      const { id } = await registered.json();
+      const transfer = await send('/products/' + id + '/movements', { kind: 'transfer', locationId: racks[1], destinationId: racks[10],
+        quantity: 1, expectedQuantity: 3, expectedVersion: '1', expectedDestination: 0, expectedDestinationVersion: '0',
+        reason: 'Directory fixture placement', requestId: randomUUID() });
+      assert.equal(transfer.status, 201);
+      assert.equal((await send('/products/' + id + '/status', { active: false }, admin, 'PATCH')).status, 204);
+
+      assert.deepEqual(await read('/products/summary'), { ...before, total: before.total + 1, inactive: before.inactive + 1,
+        uncategorized: before.uncategorized + 1 });
+      const categories = await read('/categories/directory?q=Uncategorized&assignment=with');
+      assert.equal(categories.total, 1);
+      assert.deepEqual(categories.entries[0], { id: category, name: 'Uncategorized', active: true, assigned: 1 });
+      const locations = await read('/locations/directory?q=Catalogue+Rack');
+      assert.deepEqual(locations.entries.map(row => [row.id, row.assigned, row.inStock]),
+        [[racks[1], 1, 1], [racks[2], 0, 0], [racks[10], 0, 1]]);
+      const unassigned = await read('/locations/directory?q=Catalogue+Rack&assignment=without&sort=name-desc');
+      assert.deepEqual(unassigned.entries.map(row => [row.id, row.inStock]), [[racks[10], 1], [racks[2], 0]]);
+      assert.deepEqual(unassigned.summary, locations.summary);
+      const first = await read('/products?pageSize=10&page=1');
+      const second = await read('/products?pageSize=10&page=2');
+      assert.equal(first.pageSize, 10);
+      assert.equal(first.products.length, 10);
+      assert.ok(second.products.every(row => !first.products.some(item => item.id === row.id)));
+      const inactive = await read('/products?category=' + category + '&location=' + racks[1] + '&status=inactive&pageSize=50');
+      assert.equal(inactive.pageSize, 50);
+      assert.deepEqual(inactive.products.map(row => row.id), [id]);
+      assert.equal((await fetch(origin + '/products?pageSize=99', { headers: { Cookie: staff } })).status, 400);
+    });
   });

@@ -38,6 +38,8 @@ test('partial return validates geometry and refreshes the remnant view and Dashb
       filters = Object.fromEntries(searchParams);
       return json({ remnants: posted ? [remnant] : [], hasNext: false });
     }
+    if (pathname === '/api/remnants/summary') return json({ total: Number(posted), available: Number(posted), issued: 0, consumed: 0 });
+    if (pathname === '/api/remnants/activity') return json({ events: [], hasNext: false });
     if (pathname === '/api/remnants/71') return json({ ...remnant, issue_reference: source.reference, issued_at: stamp,
       returned_at: stamp, return_reason: 'Reusable offcut', piece_number: 1, original_specification: spec,
       events: [{ id: '72', event_type: 'created', occurred_at: stamp, processed_by: source.processed_by, reference: remnant.return_reference }] });
@@ -73,9 +75,9 @@ test('partial return validates geometry and refreshes the remnant view and Dashb
   await page.getByRole('combobox', { name: 'Availability' }).selectOption('available');
   await page.getByRole('combobox', { name: 'Storage Location' }).selectOption('3');
   await page.getByRole('combobox', { name: 'Sort by' }).selectOption('code');
-  await expect(page.getByRole('link', { name: remnant.code })).toBeVisible();
+  await expect(page.getByRole('link', { name: remnant.code, exact: true })).toBeVisible();
   await expect.poll(() => filters).toMatchObject({ q: remnant.code, status: 'available', location: '3', sort: 'code' });
-  await page.getByRole('link', { name: remnant.code }).click();
+  await page.getByRole('link', { name: remnant.code, exact: true }).click();
   await expect(page.getByRole('heading', { name: remnant.code })).toBeVisible();
   await expect(page.getByText(source.reference, { exact: true })).toBeVisible();
   await expect(page.getByText('1000.000 mm', { exact: true })).toBeVisible();

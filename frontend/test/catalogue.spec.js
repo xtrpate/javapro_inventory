@@ -23,7 +23,20 @@ test('integrated catalogue forms submit specifications and metadata-only changes
     if (path === '/api/inventory') return route.fulfill({ json: { products: product ? [{
       ...product, available_quantity: 7, stock_status: 'in_stock', locations: [{ id: 2, quantity: 7, version: '1' }],
     }] : [] } });
-    if (path === '/api/products' && req.method() === 'GET') return route.fulfill({ json: { products: product ? [product] : [] } });
+    if (path === '/api/products' && req.method() === 'GET') return route.fulfill({ json: { products: product ? [product] : [], total: Number(Boolean(product)) } });
+    if (path === '/api/products/summary') return route.fulfill({ json: { total: Number(Boolean(product)),
+      active: Number(Boolean(product?.active)), inactive: Number(product?.active === 0), uncategorized: 0 } });
+    if (path === '/api/categories/directory' || path === '/api/locations/directory') {
+      const type = path.split('/')[2];
+      const entries = data[type].map(row => ({ ...row,
+        assigned: type === 'categories' ? Number(product?.category_id === row.id) : Number(product?.default_location_id === row.id),
+        ...(type === 'locations' && { inStock: 1 }),
+      }));
+      return route.fulfill({ json: { entries, total: entries.length, page: 1, pageSize: 25, summary: {
+        total: entries.length, active: entries.filter(row => row.active).length, inactive: entries.filter(row => !row.active).length,
+        unassigned: entries.filter(row => !row.assigned).length,
+      } } });
+    }
     if (path === '/api/categories' && req.method() === 'POST') {
       categoryAttempts++;
       if (categoryAttempts === 1) return route.fulfill({ status: 409, json: { error: 'That record already exists.' } });
@@ -46,6 +59,11 @@ test('integrated catalogue forms submit specifications and metadata-only changes
       return route.fulfill({ status: 201, json: { id: product.id, movement: { id: receipt.id, reference: receipt.reference } } });
     }
     if (path === '/api/movements') return route.fulfill({ json: { movements: [receipt], hasNext: false } });
+    if (path === '/api/movements/summary') return route.fulfill({ json: { total: 1, stockIn: 1, stockOut: 0, returns: 0 } });
+    if (path === '/api/movements/history') return route.fulfill({ json: {
+      movements: [{ ...receipt, processed_by: receipt.username, lineCount: receipt.lines.length }], hasNext: false } });
+    if (path === '/api/movements/16/lines') return route.fulfill({ json: { id: receipt.id, lines: receipt.lines,
+      hasNext: false, remnants: [], unusableItems: [] } });
     if (path === '/api/products/3/status') {
       product.active = Number(req.postDataJSON().active);
       return route.fulfill({ status: 204 });
@@ -127,7 +145,9 @@ test('integrated catalogue forms submit specifications and metadata-only changes
   await page.goto(new URL('/movements', origin).href);
   await expect(receiptRow).toContainText('Stock In');
   await receiptRow.getByText('View 1 line').click();
-  await expect(receiptRow).toContainText('+7 plates');
+  const lines = page.getByRole('region', { name: 'Transaction lines for IN-000016' });
+  await expect(lines.getByRole('cell', { name: '+7', exact: true })).toBeVisible();
+  await expect(lines.getByRole('cell', { name: 'plates', exact: true })).toBeVisible();
   await page.goto(new URL('/products/3', origin).href);
   await page.getByRole('button', { name: 'Deactivate' }).click();
   await page.getByRole('dialog', { name: 'Archive Product' }).getByRole('button', { name: 'Archive', exact: true }).click();
@@ -145,24 +165,23 @@ test('integrated catalogue forms submit specifications and metadata-only changes
 
   await page.goto(new URL('/locations', origin).href);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await page.getByLabel('Name', { exact: true }).fill('Renamed rack');
-  await page.getByLabel('Status', { exact: true }).selectOption('false');
-  await page.getByRole('button', { name: 'Save location', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Archive Location' }).getByRole('button', { name: 'Archive', exact: true }).click();
+  const location = page.getByRole('dialog', { name: 'Edit Location' });
+  await location.getByLabel('Location Name').fill('Renamed rack');
+  await location.getByRole('combobox', { name: 'Status' }).selectOption('false');
+  await expect(location).toContainText('no longer be available');
+  await location.getByRole('button', { name: 'Save Changes' }).click();
   await expect(page.getByRole('row', { name: /Renamed rack/ })).toContainText('Inactive');
 
   await page.goto(new URL('/categories', origin).href);
-  await page.getByLabel('Name', { exact: true }).fill('New category');
-  const addCategory = page.getByRole('button', { name: 'Add category', exact: true });
+  const addCategory = page.getByRole('button', { name: 'Add Category', exact: true });
   await addCategory.click();
   const category = page.getByRole('dialog', { name: 'Add Category' });
-  await category.getByRole('button', { name: 'Add Category' }).click();
+  await category.getByLabel('Category Name').fill('New category');
+  await category.getByRole('button', { name: 'Save Category' }).click();
   await expect(category.getByRole('alert')).toHaveText('That record already exists.');
   await expect(page.getByText('Added New category.')).toHaveCount(0);
-  await category.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('New category');
-  await addCategory.click();
-  await category.getByRole('button', { name: 'Add Category' }).click();
+  await expect(category.getByLabel('Category Name')).toHaveValue('New category');
+  await category.getByRole('button', { name: 'Save Category' }).click();
   await expect(page.getByRole('row', { name: /New category/ })).toBeVisible();
   expect(categoryAttempts).toBe(2);
 });

@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useData } from './api.js';
 import { Data, Notice, Page, Pager, ProductLink, Table, displayDate, movementNames, number } from './ui.jsx';
 
-const movementLabel = kind => movementNames[kind] || kind.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
-
+export { History } from './MovementHistory.jsx';
 export { Dashboard } from './Dashboard.jsx';
 
 export function Stock() {
@@ -40,38 +39,6 @@ export function Stock() {
         </>;
       }}</Data>
     </div>
-  </Page>;
-}
-
-export function History({ productId }) {
-  const [page, setPage] = useState(1);
-  const state = useData('/movements?page=' + page + (productId ? '&productId=' + productId : ''));
-  const table = <>
-      <Data state={state}>{data => <>
-        <Table label="Movement history" empty="No movements have been posted." columns={['Reference No.','Movement Type','Transaction Date','Processed By','Details']}
-          rows={data.movements.map(row => ({ key: row.id, cells: [row.reference || '#' + row.id, movementLabel(row.kind),
-            displayDate(row.effective_at), row.username,
-            <details><summary>{row.lines.length ? 'View ' + row.lines.length + (row.lines.length === 1 ? ' line' : ' lines') : 'View Details'}</summary>
-              <ul>{row.lines.map(line => <li key={line.id ?? line.sku + ':' + line.location}>{line.sku}{line.name && ' · ' + line.name} · {line.location} · {line.quantity_delta > 0 ? '+' : ''}{line.quantity_delta}
-                {line.stock_unit && ' ' + line.stock_unit}
-                {line.stock_before != null && <> · Stock Before {number(line.stock_before)} · Stock After {number(line.stock_after)}</>}</li>)}</ul>
-              {row.reason && <p>{row.reason}</p>}
-              {row.remnants?.map(remnant => <p key={remnant.id + ':' + remnant.event}>
-                <Link to={'/remnants/' + remnant.id}>{remnant.code}</Link> · {remnant.event}
-              </p>)}
-              {row.unusableItems?.map(item => <p key={item.id}>{item.sku} · {item.name} · Quantity scrapped {number(item.quantity)} {item.stock_unit}</p>)}
-              {row.remarks && <p>{row.remarks}</p>}
-              {row.reversal_of && <p>Reverses #{row.reversal_of}</p>}
-              {row.reversed_by && <p>Reversed by #{row.reversed_by}</p>}
-            </details>,
-          ] }))} />
-        {(data.hasNext || page > 1) && <Pager page={page} hasNext={data.hasNext} onChange={setPage} />}
-      </>}</Data>
-  </>;
-  return productId ? <section className="spaced" aria-label="Product movement history">
-    <h3>Product movement history</h3>{table}
-  </section> : <Page title="Movements" detail="Review posted transactions and their audit history.">
-    <div className="panel">{table}</div>
   </Page>;
 }
 

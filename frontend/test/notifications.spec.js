@@ -11,12 +11,16 @@ test('notification bell follows user reads and the history keeps resolved episod
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   let reconciles = 0;
+  let summaryRequests = 0;
   await page.route('**/api/**', async route => {
     const request = route.request();
     const { pathname, searchParams } = new URL(request.url());
     const json = data => route.fulfill({ json: data });
     if (pathname === '/api/session') return json({ id: 1, role: 'admin', name: 'Test Admin', stockAlerts: true });
-    if (pathname === '/api/stock-alerts/summary') return json({ active: 1, resolved: 1, unread: Number(!open.is_read) });
+    if (pathname === '/api/stock-alerts/summary') {
+      summaryRequests++;
+      return json({ active: 1, resolved: 1, unread: Number(!open.is_read) });
+    }
     if (pathname === '/api/stock-alerts') {
       const filter = searchParams.get('status');
       return json({ alerts: filter === 'resolved' ? [earlier] : filter === 'active' ? [open] : [open, earlier], hasNext: false, canWrite: true });
@@ -41,6 +45,7 @@ test('notification bell follows user reads and the history keeps resolved episod
   });
   await page.goto(new URL('/notifications', origin).href);
   await expect(page.getByRole('link', { name: 'Notifications, 1 unread' })).toBeVisible();
+  expect(summaryRequests).toBe(1);
   await page.getByRole('combobox', { name: 'Alert Status' }).selectOption('active');
   const table = page.getByRole('region', { name: 'Notification history' });
   await table.getByRole('button', { name: 'View' }).click();
@@ -48,6 +53,7 @@ test('notification bell follows user reads and the history keeps resolved episod
   await page.getByRole('dialog').getByRole('button', { name: 'Done' }).click();
   await table.getByRole('button', { name: 'Mark as Read', exact: true }).click();
   await expect(page.getByRole('link', { name: 'Notifications', exact: true })).toBeVisible();
+  await expect.poll(() => summaryRequests).toBe(2);
   await expect(table.getByRole('row', { name: /PLATE/ })).toContainText('Active');
   await page.getByRole('combobox', { name: 'Alert Status' }).selectOption('resolved');
   await expect(table.getByRole('row', { name: /PLATE/ })).toContainText('Resolved');

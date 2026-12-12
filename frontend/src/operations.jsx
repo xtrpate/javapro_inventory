@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, useData } from './api.js';
-import { Badge, Confirm, Data, Notice, Page, Table, number, recordChange, reportFieldError, useConfirmation } from './ui.jsx';
+import { Badge, Confirm, Data, Notice, Page, Table, number, reportFieldError, useConfirmation } from './ui.jsx';
 
 function useSubmission() {
   const [busy, setBusy] = useState(false);
@@ -13,49 +13,6 @@ function useSubmission() {
     finally { setBusy(false); }
   }
   return { busy, feedback, run, clear: () => setFeedback({}) };
-}
-
-export function Lookups({ type, admin }) {
-  const state = useData('/lookups');
-  const confirmation = useConfirmation();
-  const [message, setMessage] = useState('');
-  const [editing, setEditing] = useState(null);
-  const title = type === 'categories' ? 'Categories' : 'Locations';
-  const singular = type === 'categories' ? 'category' : 'location';
-  return <Page title={title}>
-    {admin && <form key={editing?.id ?? 'new'} className="panel inline-form" onSubmit={event => {
-      event.preventDefault();
-      const form = event.currentTarget;
-      const body = Object.fromEntries(new FormData(form));
-      const active = body.active === 'true';
-      const label = type === 'categories' ? 'Category' : 'Location';
-      setMessage('');
-      confirmation.review({
-        ...(editing ? recordChange(label, Boolean(editing.active), active) : {
-          title: 'Add ' + label, message: 'Add this ' + singular + '?', confirmLabel: 'Add ' + label,
-        }),
-        children: <p>{body.name}</p>,
-      }, async () => {
-        if (editing) await api('/' + type + '/' + editing.id, { body: { ...body, active }, method: 'PATCH' });
-        else await api('/' + type, { body, method: 'POST' });
-        form.reset(); setEditing(null); state.retry();
-        setMessage((editing ? 'Updated ' : 'Added ') + body.name + '.');
-      });
-    }}><label>Name<input name="name" required pattern=".*\S.*" maxLength="120" defaultValue={editing?.name} /></label>
-      {editing && <label>Status<select aria-label="Status" name="active" defaultValue={String(Boolean(editing.active))}>
-        <option value="true">Active</option><option value="false">Inactive</option>
-      </select></label>}
-      <button disabled={confirmation.busy} className="primary">{editing ? 'Save ' : 'Add '}{singular}</button>
-      {editing && <button disabled={confirmation.busy} type="button" onClick={() => { setEditing(null); setMessage(''); }}>Cancel</button>}
-    </form>}
-    <Notice message={message} />
-    <div className="panel spaced"><Data state={state}>{data =>
-      <Table label={title} columns={['Name', ...(data.catalogue ? ['Status', ...(admin ? ['Actions'] : [])] : [])]}
-        rows={data[type].map(row => ({ key: row.id, cells: [row.name, ...(data.catalogue ? [<Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
-          ...(admin ? [<button disabled={confirmation.busy} type="button" onClick={() => { setMessage(''); setEditing(row); }}>Edit</button>] : [])] : [])] }))} />
-    }</Data></div>
-    {confirmation.dialog}
-  </Page>;
 }
 
 export function Import() {

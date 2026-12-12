@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { previewLabels } from '../../shared/inventory-workbook.js';
 import { reports } from '../../shared/inventory-reports.js';
 
@@ -14,12 +14,23 @@ const counts = (value, keys) => value && keys.every(key => count(value[key]));
 const product = row => row && identifier(row.id) && typeof row.sku === 'string' && typeof row.name === 'string';
 const location = row => row && identifier(row.id) && unsigned(row.quantity);
 const statuses = ['in_stock', 'low_stock', 'out_of_stock', 'not_initialized'];
+const recordedMovementLine = line => line && Number.isSafeInteger(line.quantity_delta) &&
+  ((line.stock_before === null && line.stock_after === null) || (unsigned(line.stock_before) && unsigned(line.stock_after) &&
+    BigInt(line.stock_after) - BigInt(line.stock_before) === BigInt(line.quantity_delta)));
 export const alertsChanged = 'inventory-stock-alerts-updated';
 const affectsAlerts = /^\/(?:movements|products(?:\/\d+(?:\/(?:status|movements))?)?|locations\/\d+|material-returns\/sources\/\d+|inventory-excel\/batches\/\d+\/post|stock-alerts\/(?:read-all|reconcile|\d+\/read))$/;
 
 function validResponse(path, method, data) {
   if (!data || typeof data !== 'object') return false;
   const [resource, query = ''] = path.split('?');
+  if (resource === '/products/summary') return counts(data, ['total', 'active', 'inactive', 'uncategorized']);
+  if (resource === '/categories/directory' || resource === '/locations/directory') {
+    return counts(data, ['total', 'page', 'pageSize']) && data.page > 0 && data.pageSize > 0 &&
+      counts(data.summary, ['total', 'active', 'inactive', 'unassigned']) &&
+      list(data.entries, row => row && identifier(row.id) && typeof row.name === 'string' &&
+        [0, 1, false, true].includes(row.active) && count(row.assigned) &&
+        (resource !== '/locations/directory' || count(row.inStock)));
+  }
   const report = resource.match(/^\/reports\/([a-z-]+)\/(?:data|print)$/);
   if (report) {
     const columns = reports[report[1]]?.columns;
@@ -71,6 +82,16 @@ function validResponse(path, method, data) {
       list(row.lines, line => line && unsigned(line.quantity)));
   const remnant = row => row && identifier(row.id) && typeof row.code === 'string' && typeof row.sku === 'string' &&
     typeof row.name === 'string' && timestamp(row.created_at);
+  if (resource === '/movements/summary') return counts(data, ['total', 'stockIn', 'stockOut', 'returns']);
+  if (resource === '/movements/history') return typeof data.hasNext === 'boolean' && list(data.movements, row =>
+    row && identifier(row.id) && typeof row.kind === 'string' && typeof row.processed_by === 'string' &&
+    timestamp(row.effective_at) && count(row.lineCount));
+  if (/^\/movements\/\d+\/lines$/.test(resource)) return identifier(data.id) && typeof data.hasNext === 'boolean' &&
+    list(data.lines, recordedMovementLine) && Array.isArray(data.remnants) && Array.isArray(data.unusableItems);
+  if (resource === '/remnants/summary') return counts(data, ['total', 'available', 'issued', 'consumed']);
+  if (resource === '/remnants/activity') return typeof data.hasNext === 'boolean' && list(data.events, row =>
+    row && identifier(row.id) && identifier(row.remnant_id) && typeof row.code === 'string' &&
+    typeof row.event_type === 'string' && timestamp(row.occurred_at));
   if (resource === '/remnants') return typeof data.hasNext === 'boolean' && list(data.remnants, remnant);
   if (/^\/remnants\/\d+$/.test(resource)) return remnant(data) && list(data.events, row => row && identifier(row.id) && timestamp(row.occurred_at));
   if (/^\/remnants\/\d+\/(issue|dispose|return)$/.test(resource)) return identifier(data.id) && typeof data.reference === 'string';
@@ -101,9 +122,7 @@ function validResponse(path, method, data) {
   }
   if (resource === '/movements') {
     return typeof data.hasNext === 'boolean' && list(data.movements, row => row && identifier(row.id) &&
-      timestamp(row.effective_at) && list(row.lines, line => line && Number.isSafeInteger(line.quantity_delta) &&
-        ((line.stock_before === null && line.stock_after === null) || (unsigned(line.stock_before) && unsigned(line.stock_after) &&
-          BigInt(line.stock_after) - BigInt(line.stock_before) === BigInt(line.quantity_delta))) &&
+      timestamp(row.effective_at) && list(row.lines, line => recordedMovementLine(line) &&
         (line.unit_cost == null || decimal(line.unit_cost, 4))));
   }
   return true;
@@ -152,16 +171,18 @@ export async function api(path, { body, headers, download, ...options } = {}) {
   return data;
 }
 
-export function useData(path) {
+export function useData(path, { retainOnRetry = false } = {}) {
   const [version, setVersion] = useState(0);
+  const retry = useCallback(() => setVersion(previous => previous + 1), []);
   const key = path + ':' + version;
   const [result, setResult] = useState({ key: null });
   useEffect(() => {
+    if (!path) return;
     const controller = new AbortController();
-    api(path, { signal: controller.signal }).then(data => setResult({ key, data })).catch(error => {
+    api(path, { signal: controller.signal }).then(data => setResult({ key, path, data })).catch(error => {
       if (!controller.signal.aborted) setResult({ key, error: error.message });
     });
     return () => controller.abort();
   }, [path, key]);
-  return { ...(result.key === key ? result : {}), retry: () => setVersion(previous => previous + 1) };
+  return { ...(result.key === key || (retainOnRetry && result.path === path) ? result : {}), retry };
 }
