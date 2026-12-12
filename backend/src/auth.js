@@ -2,7 +2,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { db, transaction } from './db.js';
 import { consolidatedDatabase } from './schema.js';
-import { HttpError, password, username } from './validation.js';
+import { HttpError, password, requestFields, username } from './validation.js';
 
 const derive = promisify(scrypt);
 const cookie = 'javapro_session';
@@ -39,6 +39,7 @@ function sessionAccount(user) {
 }
 
 export async function signIn(req, res) {
+  requestFields(req.body, ['username', 'password']);
   const name = username(req.body?.username);
   const value = password(req.body?.password);
   const [[user]] = await db.execute(
@@ -54,7 +55,7 @@ export async function signIn(req, res) {
   [hashToken(token), new Date(Date.now() + lifetime), user.id, user.password_hash]);
   if (!session.affectedRows) throw new HttpError(401, 'Invalid username or password.');
   res.cookie(cookie, token, { ...cookieOptions, maxAge: lifetime });
-  res.json(sessionAccount(user));
+  res.json({ ...sessionAccount(user), ...(res.locals?.stockAlerts && { stockAlerts: true }) });
 }
 
 export async function authenticate(req, _res, next) {
@@ -77,6 +78,7 @@ export async function signOut(req, res) {
 }
 
 export async function changePassword(req, res) {
+  requestFields(req.body, ['current', 'replacement']);
   const current = password(req.body?.current);
   const replacement = password(req.body?.replacement, true);
   const [[user]] = await db.execute('SELECT password_hash FROM users WHERE id=? AND active=TRUE', [req.user.id]);

@@ -113,24 +113,25 @@ async function verifyCatalogue(page, origin) {
 async function verifyTransition(page, origin) {
   step = 'Compare dashboard, stock, movements and reconciliation read APIs with MySQL';
   const [[counts]] = await db.query(`SELECT (SELECT COUNT(*) FROM products) AS products,
+    (SELECT COUNT(*) FROM products WHERE active=TRUE) AS active_products,
     (SELECT COUNT(*) FROM stock_balances) AS balances, (SELECT COUNT(*) FROM stock_movements) AS movements`);
   const responses = await Promise.all(['/dashboard','/stock','/movements','/reports/reconciliation'].map(path => page.request.get('/api' + path)));
   if (responses.some(response => !response.ok())) throw new Error('Inventory read API failed');
   const [dashboard, balances, movements, reconciliation] = await Promise.all(responses.map(response => response.json()));
   const groupedCount = dashboard.activity.reduce((total, item) => total + BigInt(item.total), 0n);
-  check(step, Number(dashboard.products) === Number(counts.products) && balances.length === Number(counts.balances) &&
+  check(step, Number(dashboard.products) === Number(counts.active_products) && balances.length === Number(counts.balances) &&
     movements.movements.length === Math.min(25, Number(counts.movements)) && reconciliation.length === Number(counts.balances) &&
     groupedCount === BigInt(counts.movements));
   results.liveCounts = counts;
 
-  step = 'Render the dashboard with the live product count and pending alert metrics';
+  step = 'Render the dashboard with the live product count and stock metrics';
   await page.goto(origin + '/');
   await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor();
-  await page.getByRole('link', { name: /Registered products/ }).getByText(new Intl.NumberFormat().format(counts.products), { exact: true }).waitFor();
-  await page.getByText('Integration pending', { exact: true }).first().waitFor();
+  await page.getByRole('article').filter({ hasText: 'Total Products' })
+    .getByText(new Intl.NumberFormat('en-PH').format(counts.active_products), { exact: true }).waitFor();
   check(step, true);
   for (const [path, title, count, empty] of [
-    ['inventory','Main Inventory', counts.balances, 'No stock balances have been recorded for this selection.'],
+    ['inventory','Main Inventory', counts.products, 'No products are registered.'],
     ['movements','Movements', counts.movements, 'No movements have been posted.'],
     ['reports','Reports', counts.balances, 'No recorded stock balances to reconcile.'],
   ]) {
@@ -141,10 +142,12 @@ async function verifyTransition(page, origin) {
     else await page.getByRole('table').waitFor();
     check(step, true);
   }
-  step = 'Unfinished stock write is disabled in the browser';
+  step = 'Stock In form opens alongside the live receipt history';
   await page.goto(origin + '/stock-in');
   await page.getByRole('heading', { name: 'Stock In', exact: true }).waitFor();
-  check(step, await page.getByRole('button', { name: 'Review posting' }).isDisabled());
+  await page.getByRole('heading', { name: 'Stock In History' }).waitFor();
+  await page.getByRole('link', { name: 'Opening Stock' }).waitFor();
+  check(step, true);
 }
 
 try {
@@ -172,8 +175,8 @@ try {
   await Promise.race([once(server, 'message'), exited.then(() => { throw new Error('Backend exited'); })]);
   const request = (path, options) => fetch(origin + '/api' + path, { signal: AbortSignal.timeout(10000), ...options });
   check('Database health responds with HTTP 200', (await request('/health/database')).status === 200);
-  check('Inventory and operational readiness remain gated',
-    (await request('/movements', { method: 'POST' })).status === 503 && (await request('/health/ready')).status === 503);
+  check('Manual posting requires authentication and full readiness remains gated',
+    (await request('/movements', { method: 'POST' })).status === 401 && (await request('/health/ready')).status === 503);
   if (catalogueMode) check('Unauthenticated catalogue read and write requests are rejected',
     (await request('/products')).status === 401 && (await request('/products', { method: 'POST' })).status === 401);
   check('Unauthenticated users cannot patch an account', (await request('/users/' + account.id, {
@@ -233,6 +236,12 @@ try {
 
   step = 'Profile logout revokes the MySQL session and blocks replay';
   await page.getByRole('region', { name: 'Account menu' }).getByRole('button', { name: 'Log Out', exact: true }).click();
+  const logout = page.getByRole('dialog', { name: 'Confirm Logout' });
+  await logout.getByRole('button', { name: 'Cancel', exact: true }).click();
+  check('Cancelling logout preserves the live MySQL session', await sessionExists(browserDigest, account.id));
+  await profile.click();
+  await page.getByRole('region', { name: 'Account menu' }).getByRole('button', { name: 'Log Out', exact: true }).click();
+  await logout.getByRole('button', { name: 'Log Out', exact: true }).click();
   await page.getByRole('heading', { name: 'Sign in', exact: true }).waitFor();
   const replay = await request('/session', { headers: { Cookie: 'javapro_session=' + cookie.value } });
   check(step, replay.status === 401 && !await sessionExists(browserDigest, account.id) &&

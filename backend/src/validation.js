@@ -1,7 +1,8 @@
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, field) {
     super(message);
     this.status = status;
+    this.field = field;
   }
 }
 
@@ -17,11 +18,23 @@ export function field(value, name, max, { optional = false } = {}) {
 
 export function integer(value, name, { min = 1, max = 2147483647 } = {}) {
   const number = Number(value);
-  if (!['string', 'number'].includes(typeof value) || String(value).trim() === '' ||
+  if (!['string', 'number'].includes(typeof value) || !/^-?\d+$/.test(String(value).trim()) ||
       !Number.isSafeInteger(number) || number < min || number > max) {
     throw new HttpError(400, name + ' must be a whole number between ' + min + ' and ' + max + '.');
   }
   return number;
+}
+
+export function requestFields(body, allowed) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Enter a valid request object.');
+  if (Object.keys(body).some(key => !allowed.includes(key))) throw new HttpError(400, 'The request contains an unsupported field.');
+}
+
+export function recordId(value) {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,19}$/.test(value) || BigInt(value) > 18446744073709551615n) {
+    throw new HttpError(400, 'Select a valid transaction, issue line, or material record.');
+  }
+  return value;
 }
 
 export function username(value) {

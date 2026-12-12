@@ -4,6 +4,7 @@ import { checkConnection, databaseIssue, db, transaction, withConnection } from 
 import { consolidatedDatabase, openingSchemaState, readInventorySchema, schemaError, verifyBaseSchema,
   verifyConsolidatedSchema, verifyInventorySchema } from './schema.js';
 import { field, integer, username } from './validation.js';
+import { databaseConfig } from './db-config.js';
 
 async function migrate() {
   const folder = new URL('../../database/migrations/', import.meta.url);
@@ -63,8 +64,8 @@ async function createInitialAdministrator(name, hash) {
 try {
   const action = process.argv[2];
   const consolidated = process.env.DB_NAME === consolidatedDatabase;
-  if (consolidated && action === 'migrate') {
-    throw schemaError('Historical migrations are disabled for javapro_inventory. Run npm run db:check for read-only verification.');
+  if (action === 'migrate' && databaseConfig().environment !== 'integration') {
+    throw schemaError('Historical migrations require an isolated DB_ENV=integration target. Run npm run db:check to verify the live schema.');
   }
   if (action === 'admin-recover') {
     if (!consolidated) throw schemaError('Administrator recovery requires DB_NAME=javapro_inventory.');

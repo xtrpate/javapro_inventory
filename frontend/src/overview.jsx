@@ -5,41 +5,7 @@ import { Data, Notice, Page, Pager, ProductLink, Table, displayDate, movementNam
 
 const movementLabel = kind => movementNames[kind] || kind.replaceAll('_', ' ').replace(/\b\w/g, letter => letter.toUpperCase());
 
-export function Dashboard() {
-  const summary = useData('/dashboard');
-  const history = useData('/movements');
-  const unavailable = ['Low-stock products', 'Out-of-stock products', 'Available remnants', 'Unread alerts'];
-  return <Page title="Dashboard" detail="Current catalogue and recorded inventory activity.">
-    <div className="stack">
-      <Data state={summary}>{data => <>
-        <div className="metrics">
-          <Link className="metric" to="/products"><span>Registered products</span><strong>{number(data.products)}</strong></Link>
-          <Link className="metric" to="/inventory"><span>Available full-sized stock</span>
-            {data.stock.length ? <ul className="metric-data" aria-label="Available quantities by unit">
-              {data.stock.map(row => <li key={row.unit}>{number(row.quantity)} {row.unit}</li>)}
-            </ul> : <span className="integration-status">No stock balances recorded.</span>}</Link>
-          <Link className="metric" to="/movements"><span>Posted movements</span>
-            <strong>{number(data.activity.reduce((sum, row) => sum + BigInt(row.total), 0n))}</strong></Link>
-          {unavailable.map(label => <div className="metric" key={label}><span>{label}</span>
-            <span className="integration-status">Integration pending</span></div>)}
-        </div>
-        <section className="panel"><h2>Inventory activity</h2>
-          {data.activity.length ? <div className="bars">
-            {data.activity.map(row => <div className="bar" key={row.kind}><span>{movementLabel(row.kind)}</span>
-              <meter aria-label={movementLabel(row.kind)} min="0" max={Math.max(1, ...data.activity.map(item => Number(item.total)))} value={row.total} />
-              <strong>{number(row.total)}</strong></div>)}
-          </div> : <p className="empty">No movements have been posted.</p>}
-        </section>
-      </>}</Data>
-      <section className="panel"><div className="section-heading"><h2>Recent movements</h2><Link to="/movements">View history</Link></div>
-        <Data state={history}>{data => <Table label="Recent movements" empty="No recent movements found." columns={['Reference No.','Movement Type','Processed By','Posted at']}
-          rows={data.movements.slice(0, 5).map(row => ({ key: row.id,
-            cells: [row.reference || '#' + row.id, movementLabel(row.kind), row.username, displayDate(row.created_at)],
-          }))} />}</Data>
-      </section>
-    </div>
-  </Page>;
-}
+export { Dashboard } from './Dashboard.jsx';
 
 export function Stock() {
   const [params, setParams] = useSearchParams();
@@ -77,57 +43,54 @@ export function Stock() {
   </Page>;
 }
 
-export function History() {
+export function History({ productId }) {
   const [page, setPage] = useState(1);
-  const state = useData('/movements?page=' + page);
-  return <Page title="Movements" detail="Review posted transactions and their audit history.">
-    <div className="panel">
+  const state = useData('/movements?page=' + page + (productId ? '&productId=' + productId : ''));
+  const table = <>
       <Data state={state}>{data => <>
         <Table label="Movement history" empty="No movements have been posted." columns={['Reference No.','Movement Type','Transaction Date','Processed By','Details']}
           rows={data.movements.map(row => ({ key: row.id, cells: [row.reference || '#' + row.id, movementLabel(row.kind),
             displayDate(row.effective_at), row.username,
-            <details><summary>View {row.lines.length} {row.lines.length === 1 ? 'line' : 'lines'}</summary>
-              <ul>{row.lines.map(line => <li key={line.sku + ':' + line.location}>{line.sku} · {line.location} · {line.quantity_delta > 0 ? '+' : ''}{line.quantity_delta}
+            <details><summary>{row.lines.length ? 'View ' + row.lines.length + (row.lines.length === 1 ? ' line' : ' lines') : 'View Details'}</summary>
+              <ul>{row.lines.map(line => <li key={line.id ?? line.sku + ':' + line.location}>{line.sku}{line.name && ' · ' + line.name} · {line.location} · {line.quantity_delta > 0 ? '+' : ''}{line.quantity_delta}
+                {line.stock_unit && ' ' + line.stock_unit}
                 {line.stock_before != null && <> · Stock Before {number(line.stock_before)} · Stock After {number(line.stock_after)}</>}</li>)}</ul>
               {row.reason && <p>{row.reason}</p>}
+              {row.remnants?.map(remnant => <p key={remnant.id + ':' + remnant.event}>
+                <Link to={'/remnants/' + remnant.id}>{remnant.code}</Link> · {remnant.event}
+              </p>)}
+              {row.unusableItems?.map(item => <p key={item.id}>{item.sku} · {item.name} · Quantity scrapped {number(item.quantity)} {item.stock_unit}</p>)}
+              {row.remarks && <p>{row.remarks}</p>}
               {row.reversal_of && <p>Reverses #{row.reversal_of}</p>}
               {row.reversed_by && <p>Reversed by #{row.reversed_by}</p>}
             </details>,
           ] }))} />
         {(data.hasNext || page > 1) && <Pager page={page} hasNext={data.hasNext} onChange={setPage} />}
       </>}</Data>
-      <p className="integration-status">Integration pending for new postings and reversals.</p>
-    </div>
+  </>;
+  return productId ? <section className="spaced" aria-label="Product movement history">
+    <h3>Product movement history</h3>{table}
+  </section> : <Page title="Movements" detail="Review posted transactions and their audit history.">
+    <div className="panel">{table}</div>
   </Page>;
 }
 
-const difference = row => BigInt(row.balance) - BigInt(row.ledger_quantity);
-
-function exportReport(rows) {
-  const sanitize = value => {
-    const text = String(value ?? '');
-    const safe = /^\s*[=+@-]/.test(text) && typeof value === 'string' ? "'" + text : text;
-    return '"' + safe.replaceAll('"', '""') + '"';
-  };
-  const csv = [['SKU','Product','Location','Balance','Ledger','Difference'], ...rows.map(row => [
-    row.sku,row.name,row.location,BigInt(row.balance),BigInt(row.ledger_quantity),difference(row),
-  ])].map(row => row.map(sanitize).join(',')).join('\r\n');
-  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url; link.download = 'javapro-stock-reconciliation.csv'; link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function Reports() {
-  const state = useData('/reports/reconciliation');
-  return <Page title="Reports" action={<button className="primary" disabled={!state.data?.length} onClick={() => exportReport(state.data)}>Export CSV</button>}>
-    <div className="panel stack"><h2>Stock reconciliation</h2>
-      <Data state={state}>{rows => <Table label="Stock reconciliation" empty="No recorded stock balances to reconcile."
-        columns={['SKU','Product Name','Storage Location','Balance','Ledger','Difference']}
-        rows={rows.map(row => ({ key: row.sku + ':' + row.location,
-          cells: [row.sku,row.name,row.location,number(row.balance),number(row.ledger_quantity),number(difference(row))],
-        }))} />}</Data>
-      <p className="integration-status">Integration pending for additional reports and workbook exports.</p>
-    </div>
-  </Page>;
+export function StockInHistory({ kind = 'in' }) {
+  const [page, setPage] = useState(1);
+  const state = useData('/movements?kind=' + kind + '&page=' + page);
+  const receiving = kind === 'in';
+  const title = movementNames[kind];
+  return <section className="panel spaced" aria-labelledby={kind + '-history'}>
+    <h2 id={kind + '-history'}>{title} History</h2>
+    <Data state={state}>{data => <>
+      <Table label={title + ' transactions'} empty={'No ' + title + ' transactions have been posted.'}
+        columns={['Reference No.', 'Transaction Date', 'SKU', 'Product Name', receiving ? 'Quantity Received' : 'Quantity Issued',
+          'Unit', 'Storage Location', ...(receiving ? ['Unit Cost'] : []), 'Recorded By', 'Transaction Status']}
+        rows={data.movements.flatMap(row => row.lines.map(line => ({ key: line.id, cells: [
+          row.reference || '#' + row.id, displayDate(row.effective_at), line.sku, line.name,
+          number(Math.abs(line.quantity_delta)), line.stock_unit, line.location, ...(receiving ? [line.unit_cost] : []), row.reversed_by ? 'Reversed' : 'Posted',
+        ] })))} />
+      {(data.hasNext || page > 1) && <Pager page={page} hasNext={data.hasNext} onChange={setPage} />}
+    </>}</Data>
+  </section>;
 }

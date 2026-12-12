@@ -10,7 +10,7 @@ export function PendingFields({ title, fields }) {
   </fieldset>;
 }
 
-export function PendingWorkflow({ title, action, fields = [], children, detail = 'This workflow is awaiting backend integration.' }) {
+export function PendingWorkflow({ title, action, fields = [], children, history, detail = 'This workflow is awaiting backend integration.' }) {
   return <Page title={title}>
     <section className="panel stack" aria-label={title + ' availability'}>
       <p className="integration-status" role="status">Integration pending. {detail}</p>
@@ -18,6 +18,7 @@ export function PendingWorkflow({ title, action, fields = [], children, detail =
       {children}
       {action && <div className="actions"><button type="button" disabled>{action}</button></div>}
     </section>
+    {history}
   </Page>;
 }
 

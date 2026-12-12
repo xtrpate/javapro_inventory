@@ -4,6 +4,9 @@ import { once } from 'node:events';
 import { createInterface, emitKeypressEvents } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createLogger, createServer } from 'vite';
+import { databaseConfig } from '../backend/src/db-config.js';
+import { checkPort, developmentNetwork } from '../frontend/dev-network.js';
+import { nodeRequirement, supportedNode } from './node-version.mjs';
 
 const frontend = fileURLToPath(new URL('../frontend/', import.meta.url));
 const backendSource = new URL('../backend/src/', import.meta.url);
@@ -87,6 +90,15 @@ if (stdin.isTTY) {
 }
 
 try {
+  if (!supportedNode(process.versions.node)) throw new Error(nodeRequirement);
+  databaseConfig();
+  const network = developmentNetwork(process.env);
+  for (const [label, host, port] of [['Backend', network.backendHost, network.backendPort], ['Frontend', network.frontendHost, network.frontendPort]]) {
+    await checkPort(host, port).catch(error => {
+      if (error.code === 'EADDRINUSE') throw new Error(label + ' port ' + port + ' is occupied. Use the existing server, stop it in its own terminal, or configure a different port.');
+      throw error;
+    });
+  }
   await startBackend();
   if (!stopping) {
     frontendServer = await createServer({ root: frontend, customLogger: frontendLogger });

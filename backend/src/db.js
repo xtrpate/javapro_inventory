@@ -1,62 +1,17 @@
 import mysql from 'mysql2/promise';
-import { createPublicKey, X509Certificate } from 'node:crypto';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { workspace } from './env.js';
+import { configError, databaseConfig, matchFingerprint, parseRsaPublicKey } from './db-config.js';
 
 let pool;
-
-function configError(message) {
-  return Object.assign(new Error(message), { code: 'DB_CONFIG' });
-}
-
-function readSetting(name) {
-  const value = process.env[name];
-  if (!value) return undefined;
-  try {
-    return readFileSync(resolve(workspace, value), 'utf8');
-  } catch (error) {
-    const detail = error.code === 'ENOENT' ? 'the file was not found' :
-      ['EACCES', 'EPERM'].includes(error.code) ? 'Windows denied read access' : 'the file could not be read';
-    throw configError(name + ': ' + detail + '. Check the path in the root .env.');
-  }
-}
+let trustedRsa;
+const checkedConnections = new WeakSet();
 
 function createPool() {
-  const { DB_NAME: database, DB_USER: user, DB_PASSWORD: password } = process.env;
-  const port = Number(process.env.DB_PORT || 3306);
-  if (!database?.trim() || !user?.trim() || !password) {
-    throw configError('Set DB_NAME, DB_USER and DB_PASSWORD in the root .env or the process environment.');
-  }
-  if (user.toLowerCase() === 'root') throw configError('Set DB_USER to a dedicated application account.');
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw configError('DB_PORT must be a valid TCP port.');
-  const configuredKey = process.env.DB_SERVER_PUBLIC_KEY;
-  const configuredKeyFile = process.env.DB_SERVER_PUBLIC_KEY_FILE;
-  if (configuredKey && configuredKeyFile) {
-    throw configError('Set only one of DB_SERVER_PUBLIC_KEY or DB_SERVER_PUBLIC_KEY_FILE.');
-  }
-  const keySetting = configuredKeyFile ? 'DB_SERVER_PUBLIC_KEY_FILE' : 'DB_SERVER_PUBLIC_KEY';
-  const ca = readSetting('DB_TLS_CA');
-  const rawPublicKey = readSetting(keySetting);
-  const serverPublicKey = rawPublicKey === undefined ? undefined : rawPublicKey
-    .replace(/^\uFEFF/, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).join('\n');
-  if (ca !== undefined) {
-    try { new X509Certificate(ca); }
-    catch { throw configError('DB_TLS_CA must contain a PEM certificate.'); }
-  }
-  if (serverPublicKey !== undefined) {
-    try {
-      const publicPem = /^-----BEGIN ((?:RSA )?PUBLIC KEY)-----[A-Za-z0-9+/=\r\n]+-----END \1-----$/;
-      if (!publicPem.test(serverPublicKey) || createPublicKey(serverPublicKey).asymmetricKeyType !== 'rsa') {
-        throw new Error('Expected an RSA public key');
-      }
-    } catch { throw configError(keySetting + ' must point to a PEM RSA public key from the MySQL server.'); }
-  }
+  const { host, port, database, user, password, ca, rsa } = databaseConfig();
+  trustedRsa = rsa;
   return mysql.createPool({
-    host: process.env.DB_HOST || '127.0.0.1',
-    port, database, user, password,
+    host, port, database, user, password,
     ssl: ca ? { ca, rejectUnauthorized: true, verifyIdentity: true } : undefined,
-    serverPublicKey,
+    serverPublicKey: rsa?.pem,
     allowPublicKeyRetrieval: false,
     connectTimeout: 4000,
     connectionLimit: 10,
@@ -74,6 +29,13 @@ export const db = {
   async getConnection() {
     const connection = await (pool ??= createPool()).getConnection();
     try {
+      // The driver can reuse cached MySQL authentication without exercising the RSA key.
+      // Compare the published key on each new physical loopback connection when available.
+      if (trustedRsa && !checkedConnections.has(connection.connection)) {
+        const [[reportedKey]] = await connection.query("SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key'");
+        if (reportedKey?.Value) matchFingerprint(parseRsaPublicKey(reportedKey.Value).fingerprint, trustedRsa.fingerprint);
+        checkedConnections.add(connection.connection);
+      }
       await connection.query("SET SESSION time_zone = '+00:00', SESSION sql_quote_show_create = 1");
       return connection;
     } catch (error) {
@@ -111,6 +73,9 @@ const connectionErrors = {
   ER_NO_SUCH_TABLE: 'A required table is missing. Run npm run db:check and compare the schema.',
   ER_BAD_FIELD_ERROR: 'A required column is missing. Run npm run db:check and compare the schema.',
   PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED: 'Configure DB_SERVER_PUBLIC_KEY_FILE with the trusted MySQL RSA public key, or use verified TLS.',
+  ERR_TLS_CERT_ALTNAME_INVALID: 'MySQL certificate identity did not match DB_HOST. Use the server hostname on the certificate.',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'MySQL certificate chain could not be verified. Check DB_TLS_CA.',
+  CERT_HAS_EXPIRED: 'The MySQL TLS certificate has expired. Contact the server administrator.',
   HANDSHAKE_SSL_ERROR: 'MySQL TLS verification failed. Check the CA and database hostname.',
   PROTOCOL_CONNECTION_LOST: 'The MySQL connection was lost. Check the service and retry.',
   PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR: 'The MySQL connection is unavailable. Check the service and retry.',

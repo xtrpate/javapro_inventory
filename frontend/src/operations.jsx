@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, useData } from './api.js';
-import { Badge, Confirm, Data, Notice, Page, Table, number } from './ui.jsx';
+import { Badge, Confirm, Data, Notice, Page, Table, number, recordChange, reportFieldError, useConfirmation } from './ui.jsx';
 
 function useSubmission() {
   const [busy, setBusy] = useState(false);
@@ -17,7 +17,8 @@ function useSubmission() {
 
 export function Lookups({ type, admin }) {
   const state = useData('/lookups');
-  const submission = useSubmission();
+  const confirmation = useConfirmation();
+  const [message, setMessage] = useState('');
   const [editing, setEditing] = useState(null);
   const title = type === 'categories' ? 'Categories' : 'Locations';
   const singular = type === 'categories' ? 'category' : 'location';
@@ -26,25 +27,34 @@ export function Lookups({ type, admin }) {
       event.preventDefault();
       const form = event.currentTarget;
       const body = Object.fromEntries(new FormData(form));
-      submission.run(async () => {
-        if (editing) await api('/' + type + '/' + editing.id, { body: { ...body, active: body.active === 'true' }, method: 'PATCH' });
+      const active = body.active === 'true';
+      const label = type === 'categories' ? 'Category' : 'Location';
+      setMessage('');
+      confirmation.review({
+        ...(editing ? recordChange(label, Boolean(editing.active), active) : {
+          title: 'Add ' + label, message: 'Add this ' + singular + '?', confirmLabel: 'Add ' + label,
+        }),
+        children: <p>{body.name}</p>,
+      }, async () => {
+        if (editing) await api('/' + type + '/' + editing.id, { body: { ...body, active }, method: 'PATCH' });
         else await api('/' + type, { body, method: 'POST' });
         form.reset(); setEditing(null); state.retry();
-        return (editing ? 'Updated ' : 'Added ') + body.name + '.';
+        setMessage((editing ? 'Updated ' : 'Added ') + body.name + '.');
       });
-    }}><label>Name<input name="name" required maxLength="120" defaultValue={editing?.name} /></label>
+    }}><label>Name<input name="name" required pattern=".*\S.*" maxLength="120" defaultValue={editing?.name} /></label>
       {editing && <label>Status<select aria-label="Status" name="active" defaultValue={String(Boolean(editing.active))}>
         <option value="true">Active</option><option value="false">Inactive</option>
       </select></label>}
-      <button disabled={submission.busy} className="primary">{editing ? 'Save ' : 'Add '}{singular}</button>
-      {editing && <button disabled={submission.busy} type="button" onClick={() => { setEditing(null); submission.clear(); }}>Cancel</button>}
+      <button disabled={confirmation.busy} className="primary">{editing ? 'Save ' : 'Add '}{singular}</button>
+      {editing && <button disabled={confirmation.busy} type="button" onClick={() => { setEditing(null); setMessage(''); }}>Cancel</button>}
     </form>}
-    <Notice {...submission.feedback} />
+    <Notice message={message} />
     <div className="panel spaced"><Data state={state}>{data =>
       <Table label={title} columns={['Name', ...(data.catalogue ? ['Status', ...(admin ? ['Actions'] : [])] : [])]}
         rows={data[type].map(row => ({ key: row.id, cells: [row.name, ...(data.catalogue ? [<Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
-          ...(admin ? [<button disabled={submission.busy} type="button" onClick={() => { submission.clear(); setEditing(row); }}>Edit</button>] : [])] : [])] }))} />
+          ...(admin ? [<button disabled={confirmation.busy} type="button" onClick={() => { setMessage(''); setEditing(row); }}>Edit</button>] : [])] : [])] }))} />
     }</Data></div>
+    {confirmation.dialog}
   </Page>;
 }
 
@@ -116,7 +126,8 @@ export function Import() {
 }
 
 export function Settings({ user }) {
-  const submission = useSubmission();
+  const confirmation = useConfirmation();
+  const [message, setMessage] = useState('');
   return <Page title="Settings">
     <section className="panel"><h2>Account details</h2><dl className="specs">
       <div><dt>Account</dt><dd>{user.username}</dd></div>
@@ -127,57 +138,72 @@ export function Settings({ user }) {
       event.preventDefault();
       const form = event.currentTarget;
       const body = Object.fromEntries(new FormData(form));
-      submission.run(async () => {
-        if (body.replacement !== body.confirmation) throw new Error('The new passwords do not match.');
+      setMessage('');
+      if (body.replacement !== body.confirmation) return reportFieldError(form, 'confirmation', 'The new passwords do not match.');
+      confirmation.review({
+        title: 'Change Password', message: 'Update your password? Other sessions will be signed out.', confirmLabel: 'Update Password',
+      }, async () => {
         await api('/account/password', { method: 'PUT', body: { current: body.current, replacement: body.replacement } });
         form.reset();
-        return 'Password updated. Other sessions have been signed out.';
+        setMessage('Password updated. Other sessions have been signed out.');
       });
     }}><h2>Change password</h2><div className="form-grid">
       <label className="full">Current password<input name="current" type="password" required maxLength="128" autoComplete="current-password" /></label>
       <label>New password<input name="replacement" type="password" required minLength="12" maxLength="128" autoComplete="new-password" /></label>
       <label>Confirm new password<input name="confirmation" type="password" required minLength="12" maxLength="128" autoComplete="new-password" /></label>
-    </div><Notice {...submission.feedback} /><div className="actions"><button className="primary" disabled={submission.busy}>Update password</button></div></form>
+    </div><Notice message={message} /><div className="actions"><button className="primary" disabled={confirmation.busy}>Update password</button></div></form>
+    {confirmation.dialog}
   </Page>;
 }
 
 export function Users({ user }) {
   const state = useData('/users');
-  const submission = useSubmission();
-  const activation = useSubmission();
-  const [selected, setSelected] = useState(null);
+  const confirmation = useConfirmation();
+  const [message, setMessage] = useState('');
+  function changeStatus(row) {
+    setMessage('');
+    confirmation.review({
+      title: row.active ? 'Deactivate Account' : 'Reactivate Account',
+      message: row.active ? 'Deactivate this account? Its active sessions will end.' : 'Allow this account to sign in again?',
+      variant: row.active ? 'destructive' : 'normal',
+      confirmLabel: row.active ? 'Deactivate' : 'Reactivate',
+      children: <p>{row.username}</p>,
+    }, async () => {
+      await api('/users/' + row.id, { method: 'PATCH', body: { active: !row.active } });
+      state.retry();
+      setMessage(row.active ? 'Account deactivated.' : 'Account reactivated.');
+    });
+  }
   return <Page title="Users" detail="Manage administrator and inventory staff accounts.">
     <form className="panel stack" onSubmit={event => {
       event.preventDefault();
       const form = event.currentTarget;
       const body = Object.fromEntries(new FormData(form));
-      submission.run(async () => {
+      setMessage('');
+      if (!/^[a-z0-9._-]+$/i.test(body.username.trim())) {
+        return reportFieldError(form, 'username', 'Use letters, numbers, dots, underscores, or hyphens.');
+      }
+      confirmation.review({
+        title: 'Add Account', message: 'Create this account?', confirmLabel: 'Create Account', children: <p>{body.username}</p>,
+      }, async () => {
         await api('/users', { body, method: 'POST' });
         form.reset(); state.retry();
-        return 'Created ' + body.username + '.';
+        setMessage('Created ' + body.username + '.');
       });
     }}><h2>Add account</h2><div className="form-grid">
       <label>Username<input name="username" required maxLength="80" autoComplete="off" /></label>
       <label>Display name<input name="displayName" maxLength="160" /></label>
       <label>Temporary password<input name="password" type="password" required minLength="12" maxLength="128" autoComplete="new-password" /></label>
       <label>Role<select name="role"><option value="staff">Inventory staff</option><option value="admin">Administrator</option></select></label>
-    </div><Notice {...submission.feedback} /><div className="actions"><button className="primary" disabled={submission.busy}>Create account</button></div></form>
-    <div className="panel spaced"><Notice message={activation.feedback.message} />
+    </div><div className="actions"><button className="primary" disabled={confirmation.busy}>Create account</button></div></form>
+    <div className="panel spaced"><Notice message={message} />
       <Data state={state}>{data => <Table label="User accounts" columns={['Username', 'Display name', 'Role','Status','Actions']}
         rows={data.map(row => ({ key: row.id, cells: [
           row.username, row.name || '—',
           row.role === 'admin' ? 'Administrator' : 'Inventory staff', <Badge>{row.active ? 'Active' : 'Inactive'}</Badge>,
-          row.id === user.id ? null : <button onClick={() => { activation.clear(); setSelected(row); }}>{row.active ? 'Deactivate' : 'Reactivate'}</button>,
+          row.id === user.id ? null : <button type="button" disabled={confirmation.busy} onClick={() => changeStatus(row)}>{row.active ? 'Deactivate' : 'Reactivate'}</button>,
         ] }))} />}</Data>
     </div>
-    {selected && <Confirm title={(selected.active ? 'Deactivate ' : 'Reactivate ') + selected.username + '?'}
-      error={activation.feedback.error} busy={activation.busy} onClose={() => setSelected(null)}
-      onConfirm={() => activation.run(async () => {
-        await api('/users/' + selected.id, { method: 'PATCH', body: { active: !selected.active } });
-        setSelected(null); state.retry();
-        return selected.active ? 'Account deactivated.' : 'Account reactivated.';
-      })}>
-      <p>{selected.active ? 'The account will be signed out.' : 'The account will be able to sign in again.'}</p>
-    </Confirm>}
+    {confirmation.dialog}
   </Page>;
 }

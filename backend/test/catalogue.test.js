@@ -2,18 +2,18 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import express from 'express';
-import { catalogueProductInput, catalogueRouter } from '../src/catalogue.js';
+import { catalogueProductInput, catalogueRouter, newProductInput } from '../src/catalogue.js';
 import { db } from '../src/db.js';
 
 const angle = { sku: '000a-08', name: 'Angle test', categoryId: '1', locationId: '2', materialForm: 'angle_bar',
   stockUnit: 'lengths', remnantTracking: true, materialGrade: 'A36', length_mm: '1000.001', width_mm: '30.250',
-  second_leg_mm: '24.125', thickness_mm: '3.000', unitCost: '12.3456', reorderLevel: '8' };
+  second_leg_mm: '24.125', thickness_mm: '3.000', unitCost: '12.34', reorderLevel: '8' };
 
 test('catalogue input preserves exact text SKU, decimal values, and second-leg mapping', () => {
   const result = catalogueProductInput(angle);
   assert.equal(result.values[0], '000a-08');
   assert.deepEqual(result.values.slice(9, 16), ['1000.001', '30.250', null, null, '3.000', null, '24.125']);
-  assert.deepEqual(result.values.slice(-2), ['12.3456', 8]);
+  assert.deepEqual(result.values.slice(-2), ['12.34', 8]);
 });
 
 test('catalogue input refuses quantity edits, unsupported packaging, and invalid specifications', () => {
@@ -30,14 +30,57 @@ test('catalogue input refuses quantity edits, unsupported packaging, and invalid
   assert.throws(() => catalogueProductInput(round), /half the outside/);
 });
 
+test('product registration requires a location and accepts optional whole receipt quantities', () => {
+  assert.equal(newProductInput({ ...angle, quantity: '7' }).count, 7);
+  assert.equal(newProductInput({ ...angle, quantity: '' }).count, 0);
+  assert.equal(newProductInput(angle).count, 0);
+  for (const quantity of [-1, '1.25', 1.25, 'NaN', '1e3', Infinity, null, false, 2147483648]) {
+    assert.throws(() => newProductInput({ ...angle, quantity }), { status: 400, message: /Quantity/ });
+  }
+  assert.throws(() => newProductInput({ ...angle, quantity: 0, locationId: '' }), { field: 'locationId' });
+  assert.throws(() => newProductInput({ ...angle, quantity: 1, requestId: 'invalid-request' }), /Request ID/);
+  assert.throws(() => catalogueProductInput({ ...angle, quantity: 0 }), /Stock changes/);
+});
+
+test('catalogue applies text and precision boundaries while preserving unchanged legacy fields', () => {
+  assert.equal(catalogueProductInput({ ...angle, sku: '  A−Ø/1  ', name: 'x'.repeat(150), description: 'x'.repeat(500),
+    unitCost: '0.00', reorderLevel: '0' }).values[0], 'A−Ø/1');
+  for (const [key, value] of [['name', '  '], ['sku', 'x'.repeat(51)], ['materialGrade', 'x'.repeat(101)], ['machinery', 'x'.repeat(151)],
+    ['description', 'x'.repeat(501)], ['unitCost', '12.3456'], ['unitCost', ''], ['unitCost', []],
+    ['categoryId', '0x1'], ['locationId', '2e0'], ['reorderLevel', '1e2'], ['materialForm', '']]) {
+    assert.throws(() => catalogueProductInput({ ...angle, [key]: value }), { status: 400, field: key });
+  }
+  const legacy = { sku: 'x'.repeat(60), category_id: 1, name: angle.name, default_location_id: null, unit_cost: '1.2345',
+    material_form: null, stock_unit: 'pieces', remnant_tracking_enabled: 0, height_mm: '2.000' };
+  const update = { sku: legacy.sku, categoryId: '1', name: 'Edited', locationId: '', unitCost: '1.2345',
+    materialForm: '', stockUnit: 'pieces', remnantTracking: false, active: true };
+  const result = catalogueProductInput(update, legacy);
+  assert.equal(result.values[0], legacy.sku);
+  assert.equal(result.values[11], '2.000');
+  assert.equal(result.values.at(-2), '1.2345');
+  assert.equal(result.specificationChanged, false);
+  assert.equal(catalogueProductInput({ ...update, unitCost: '' }, { ...legacy, unit_cost: null }).values.at(-2), null);
+  assert.throws(() => catalogueProductInput({ ...update, materialForm: 'angle_bar' }, legacy), { field: 'height_mm' });
+});
+
+test('hollow-section validation uses width for square tube and both sides for rectangular tube', () => {
+  const pipe = { sku: 'PIPE', name: 'Hollow section', categoryId: '1', locationId: '2', unitCost: '0',
+    stockUnit: 'lengths', materialGrade: 'A36', remnantTracking: true, materialForm: 'square_tube',
+    length_mm: '100', width_mm: '20', wall_thickness_mm: '9.999' };
+  assert.doesNotThrow(() => catalogueProductInput(pipe));
+  assert.throws(() => catalogueProductInput({ ...pipe, wall_thickness_mm: '10' }), { field: 'wall_thickness_mm' });
+  assert.throws(() => catalogueProductInput({ ...pipe, materialForm: 'rectangular_tube', height_mm: '10' }), { field: 'wall_thickness_mm' });
+});
+
 test('catalogue routes enforce administrator writes and keep product status changes out of the ledger', async t => {
   let role = 'staff';
   let posted = false;
   const writes = [];
   const execute = async (sql, args) => {
     if (sql.includes('FROM sessions')) return [[{ id: 1, username: 'fixture', role }]];
-    if (sql.includes('stock_movement_lines')) return [[{ posted }]];
-    if (sql.startsWith('SELECT sku,name')) return [[{ sku: angle.sku, name: angle.name, category_id: 1, default_location_id: 2, stock_unit: 'lengths' }]];
+    if (sql.includes('stock_movement_lines')) return [[{ posted, tracked: false }]];
+    if (sql.startsWith('SELECT sku,name')) return [[{ sku: angle.sku, name: angle.name, category_id: 1, default_location_id: 2, stock_unit: 'lengths',
+      material_form: 'angle_bar', material_grade: 'A36', remnant_tracking_enabled: true }]];
     if (sql.includes('FOR SHARE')) return [[{ id: args[0] }]];
     if (/^(UPDATE|INSERT)/.test(sql)) {
       writes.push({ sql, args });

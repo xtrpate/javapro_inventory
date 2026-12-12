@@ -1,46 +1,65 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, Navigate, Route, Routes, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, useData } from './api.js';
-import { Data, Notice } from './ui.jsx';
+import { Data, Notice, Page, useConfirmation } from './ui.jsx';
 import { Brand, Workspace } from './Workspace.jsx';
-import { Dashboard, History, Reports } from './overview.jsx';
+import { Dashboard, History, StockInHistory } from './overview.jsx';
+import { Reports } from './Reports.jsx';
 import { Catalogue, Product, ProductEditor } from './catalogue.jsx';
 import { Inventory } from './Inventory.jsx';
+import { InventoryExcel } from './InventoryExcel.jsx';
 import { Lookups, Settings, Users } from './operations.jsx';
 import { AccountProfile } from './AccountProfile.jsx';
-import { PendingFields, PendingWorkflow, postingFields } from './PendingWorkflow.jsx';
-import IconBell from '@tabler/icons-react/icons/IconBell';
+import { PendingWorkflow } from './PendingWorkflow.jsx';
+import { MaterialReturns } from './MaterialReturns.jsx';
+import { RemnantDetails, RemnantInventory } from './RemnantInventory.jsx';
+import { Posting } from './posting.jsx';
+import { NotificationBell, Notifications } from './Notifications.jsx';
 
-function LegacyRoute({ to, edit, opening }) {
-  const { id } = useParams();
+function LegacyStock() {
+  const { search, state } = useLocation();
+  return <Navigate to={{ pathname: '/inventory', search }} state={state} replace />;
+}
+
+function LegacyOpening() {
   const { search, state } = useLocation();
   const params = new URLSearchParams(search);
-  if (opening) params.set('type', 'opening');
-  const path = id ? to + '/' + encodeURIComponent(id) + (edit ? '/edit' : '') : to;
-  return <Navigate to={{ pathname: path, search: params.toString() }} state={state} replace />;
+  params.set('type', 'opening');
+  return <Navigate to={{ pathname: '/stock-in', search: params.toString() }} state={state} replace />;
 }
 
-const stockInTypes = [['received', 'Purchase or Received Stock'], ['opening', 'Initial or Opening Stock']];
-const returnConditions = [['unused', 'Full unused material'], ['remnant', 'Partially used reusable material'], ['unusable', 'Damaged or unusable material']];
-
-function StockIn() {
+function StockIn({ admin }) {
   const [params] = useSearchParams();
   const productId = params.get('product');
-  const { state } = useLocation();
-  const fields = [['Stock In Type', 'select', params.get('type') === 'opening' ? 'opening' : 'received', stockInTypes], ...postingFields];
-  return <PendingWorkflow title="Stock In" action="Review posting" fields={productId ? [] : fields}>
-    {productId && <StockInProduct id={productId} fields={fields} />}
-    {state?.back && <Link className="back" to={state.back}>← Back to Main Inventory</Link>}
-  </PendingWorkflow>;
+  const opening = ['opening', 'initial'].includes(params.get('type'));
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const options = {
+    kind: opening ? 'opening' : 'in',
+    title: 'Stock In',
+    action: opening ? <Link className="button" to="/stock-in">Receive stock</Link> :
+      <Link className="button" to="/stock-in?type=opening">Opening Stock</Link>,
+    onPosted: () => setHistoryRevision(value => value + 1),
+  };
+  return <>
+    {admin ? productId ? <PrefilledPosting key={productId + options.kind} id={productId} options={options} /> :
+      <Posting key={options.kind} {...options} />
+      : <Page title="Stock In" detail="Only administrators can post stock." />}
+    <StockInHistory key={historyRevision} />
+  </>;
 }
 
-function StockInProduct({ id, fields }) {
+function PrefilledPosting({ id, options }) {
   const state = useData('/products/' + encodeURIComponent(id));
-  return <Data state={state}>{product => <PendingFields title="Stock In" fields={fields.map(field => {
-    if (field[0] === 'Product Name') return [field[0], 'text', product.sku + ' · ' + product.name];
-    if (field[0] === 'Storage Location') return [field[0], 'text', product.default_location ?? ''];
-    return field;
-  })} />}</Data>;
+  return <Data state={state}>{product => <Posting {...options} initialProduct={product} />}</Data>;
+}
+
+function StockOut({ admin }) {
+  const [historyRevision, setHistoryRevision] = useState(0);
+  return <>
+    {admin ? <Posting kind="out" onPosted={() => setHistoryRevision(value => value + 1)} />
+      : <Page title="Stock Out" detail="Only administrators can post stock." />}
+    <StockInHistory kind="out" key={historyRevision} />
+  </>;
 }
 
 function Login({ onLogin }) {
@@ -70,6 +89,7 @@ function AuthenticatedAccount({ user, onLogOut }) {
   const [open, setOpen] = useState(false);
   const container = useRef(null);
   const trigger = useRef(null);
+  const logout = useConfirmation();
   useEffect(() => {
     if (!open) return;
     const content = container.current;
@@ -90,19 +110,27 @@ function AuthenticatedAccount({ user, onLogOut }) {
   }, [open]);
 
   return <div className="authenticated-account" ref={container}>
-    <Link className="button notification-trigger" to="/notifications" aria-label="Notifications">
-      <IconBell size={22} aria-hidden="true" />
-    </Link>
+    <NotificationBell enabled={user.stockAlerts === true} />
     <span className="account-separator" aria-hidden="true" />
     <AccountProfile user={user} open={open} triggerRef={trigger} onToggle={() => setOpen(value => !value)}
-      onSettings={() => setOpen(false)} onLogOut={() => { setOpen(false); trigger.current?.focus(); onLogOut(); }} />
+      onSettings={() => setOpen(false)} onLogOut={() => {
+        setOpen(false);
+        trigger.current?.focus({ preventScroll: true });
+        logout.review({
+          title: 'Confirm Logout',
+          message: 'Are you sure you want to log out of the JAVAPRO Inventory Management System?',
+          confirmLabel: 'Log Out',
+          pendingLabel: 'Logging out…',
+        }, onLogOut);
+      }} />
+    {logout.dialog}
   </div>;
 }
 
 export function App() {
   const { key: routeKey } = useLocation();
+  const navigate = useNavigate();
   const [user, setUser] = useState(undefined);
-  const [signOutError, setSignOutError] = useState('');
   const [error, setError] = useState('');
   async function loadSession() {
     setError('');
@@ -121,8 +149,13 @@ export function App() {
   useEffect(() => {
     loadSession();
     const expire = () => setUser(null);
+    const restore = event => { if (event.persisted) loadSession(); };
     window.addEventListener('inventory-session-expired', expire);
-    return () => window.removeEventListener('inventory-session-expired', expire);
+    window.addEventListener('pageshow', restore);
+    return () => {
+      window.removeEventListener('inventory-session-expired', expire);
+      window.removeEventListener('pageshow', restore);
+    };
   }, []);
   if (user === undefined) return <main className="login"><p role="status">Loading…</p></main>;
   if (error) return <main className="login"><div className="login-card"><Notice error={error} /><button onClick={loadSession}>Retry</button></div></main>;
@@ -130,41 +163,37 @@ export function App() {
   const admin = user.role === 'admin';
   const restricted = element => admin ? element : <Navigate to="/" replace />;
   async function logOut() {
-    setSignOutError('');
-    try { await api('/session', { method: 'DELETE' }); setUser(null); }
-    catch (failure) { if (failure.status === 401) setUser(null); else setSignOutError(failure.message); }
+    try { await api('/session', { method: 'DELETE' }); }
+    catch (failure) { if (failure.status !== 401) throw failure; }
+    setUser(null);
+    navigate('/login', { replace: true });
   }
   return <Routes>
-    <Route element={<Workspace user={user} error={signOutError} account={<AuthenticatedAccount key={routeKey} user={user} onLogOut={logOut} />} />}>
-      <Route index element={<Dashboard />} />
-      <Route path="/products" element={<LegacyRoute to="/inventory" />} />
-      <Route path="/products/new" element={<LegacyRoute to="/inventory/products/new" />} />
-      <Route path="/products/:id" element={<LegacyRoute to="/inventory/products" />} />
-      <Route path="/products/:id/edit" element={<LegacyRoute to="/inventory/products" edit />} />
+    <Route element={<Workspace user={user} account={<AuthenticatedAccount key={routeKey} user={user} onLogOut={logOut} />} />}>
+      <Route index element={<Dashboard admin={admin} />} />
+      <Route path="/login" element={<Navigate to="/" replace />} />
+      <Route path="/products" element={<Catalogue admin={admin} />} />
+      <Route path="/products/new" element={restricted(<ProductEditor />)} />
+      <Route path="/products/:id" element={<Product admin={admin} />} />
+      <Route path="/products/:id/edit" element={restricted(<ProductEditor />)} />
       <Route path="/inventory/products/new" element={restricted(<ProductEditor />)} />
       <Route path="/inventory/products/:id" element={<Product admin={admin} />} />
       <Route path="/inventory/products/:id/edit" element={restricted(<ProductEditor />)} />
       <Route path="/categories" element={<Lookups key="categories" type="categories" admin={admin} />} />
       <Route path="/locations" element={<Lookups key="locations" type="locations" admin={admin} />} />
-      <Route path="/opening-stock" element={restricted(<LegacyRoute to="/stock-in" opening />)} />
-      <Route path="/stock-in" element={<StockIn />} />
-      <Route path="/stock-out" element={<PendingWorkflow title="Stock Out" action="Review posting" fields={postingFields} />} />
-      <Route path="/transfers" element={<PendingWorkflow title="Storage Transfers" action="Review transfer" fields={[['Product Name'], ['From Location'], ['To Location'], ['Quantity','number']]} />} />
-      <Route path="/adjustments" element={<PendingWorkflow title="Stock Adjustments" action="Review adjustment"
-        detail="Use adjustments for approved stock reductions when material in storage is damaged, unusable, or lost."
-        fields={[['Product Name'], ['Storage Location'], ['Quantity','number'], ['Purpose / Reason']]} />} />
-      <Route path="/disposal" element={<LegacyRoute to="/adjustments" />} />
-      <Route path="/returns" element={<PendingWorkflow title="Material Returns" action="New Material Return"
-        detail="Unused material returns to full stock. Reusable offcuts go to remnant inventory. Unusable returns require a disposal reason and are recorded against the original Stock Out without a second stock deduction."
-        fields={[['Source Stock Out Reference No.'], ['Return Condition','select','',returnConditions], ['Quantity to Return','number'], ['Disposal Reason']]} />} />
-      <Route path="/remnants" element={<PendingWorkflow title="Remnant Inventory" action="Release remnant" />} />
+      <Route path="/opening-stock" element={restricted(<LegacyOpening />)} />
+      <Route path="/stock-in" element={<StockIn admin={admin} />} />
+      <Route path="/stock-out" element={<StockOut admin={admin} />} />
+      <Route path="/returns" element={<MaterialReturns admin={admin} />} />
+      <Route path="/remnants" element={<RemnantInventory />} />
+      <Route path="/remnants/:id" element={<RemnantDetails admin={admin} />} />
       <Route path="/inventory" element={<Inventory admin={admin} />} />
-      <Route path="/stock" element={<LegacyRoute to="/inventory" />} />
-      <Route path="/search" element={<Catalogue />} />
+      <Route path="/stock" element={<LegacyStock />} />
+      <Route path="/search" element={<Catalogue search />} />
       <Route path="/movements" element={<History />} />
-      <Route path="/import" element={restricted(<PendingWorkflow title="Excel Import" action="Preview workbook" fields={[["Excel workbook","file"]]} />)} />
-      <Route path="/reports" element={<Reports />} />
-      <Route path="/notifications" element={<PendingWorkflow title="Notifications" detail="Inventory alerts and unread counts are unavailable until the notification API is connected." />} />
+      <Route path="/import" element={restricted(<InventoryExcel />)} />
+      <Route path="/reports" element={<Reports admin={admin} />} />
+      <Route path="/notifications" element={<Notifications admin={admin} />} />
       <Route path="/customers" element={<PendingWorkflow title="Customers" action="Add customer" detail="Customer records require an approved database structure." />} />
       <Route path="/users" element={restricted(<Users user={user} />)} />
       <Route path="/settings" element={<Settings user={user} />} />

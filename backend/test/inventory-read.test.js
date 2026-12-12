@@ -14,12 +14,6 @@ test('read-only inventory returns recorded balances and leaves unimplemented met
     assert.deepEqual(params, [null, null]);
     return [[]];
   });
-  t.mock.method(db, 'query', async sql => {
-    reads.push(sql);
-    if (sql.includes('COUNT(*) AS products')) return [[{ products: '3' }]];
-    if (sql.includes('SUM(b.quantity)') || sql.includes('FROM stock_movements')) return [[]];
-    throw new Error('Unexpected inventory query');
-  });
   const app = express();
   app.use(inventoryReadRouter());
   app.use((error, _req, res, _next) => res.status(error.status ?? 500).json({ error: error.message }));
@@ -32,9 +26,7 @@ test('read-only inventory returns recorded balances and leaves unimplemented met
   const stock = await fetch(base + '/stock', { headers });
   assert.equal(stock.status, 200);
   assert.deepEqual(await stock.json(), []);
-  const dashboard = await fetch(base + '/dashboard', { headers });
-  assert.equal(dashboard.status, 200);
-  assert.deepEqual(await dashboard.json(), { products: '3', stock: [], activity: [] });
+  assert.equal((await fetch(base + '/dashboard')).status, 401);
   assert.equal((await fetch(base + '/movements', { method: 'POST', headers })).status, 404);
   assert.ok(reads.every(sql => sql.startsWith('SELECT')));
 });

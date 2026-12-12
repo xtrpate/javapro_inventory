@@ -7,7 +7,7 @@
     "backend"
   ],
   "engines": {
-    "node": ">=24"
+    "node": "^24.0.0 || ^26.0.0"
   },
   "scripts": {
     "dev": "node scripts/dev.js",
@@ -24,6 +24,8 @@
     "db:catalogue:verify": "node scripts/verify-live-auth.js catalogue",
     "db:transition:verify": "node scripts/verify-live-auth.js transition",
     "db:check": "npm run check -w backend",
+    "db:key:import": "node scripts/import-mysql-key.mjs",
+    "doctor": "node scripts/doctor.mjs",
     "test": "npm run test -w backend",
     "test:e2e": "playwright test",
     "lint": "eslint frontend/src frontend/test frontend/vite.config.js --max-warnings 0"

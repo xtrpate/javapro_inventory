@@ -4,20 +4,23 @@ Raw-material inventory for JAVAPRO. React and Vite provide the workspace, Expres
 
 ## Start the application
 
-Run these commands from the repository root:
+Use a current patch of Node.js 24 LTS (recommended) or 26 LTS. From the checkout root in PowerShell:
 
 ```powershell
-npm.cmd ci
+& .\scripts\setup.ps1
+npm.cmd run doctor
 npm.cmd run dev
 ```
 
 Open [http://localhost:5173/](http://localhost:5173/) and sign in to the live database-backed application. The command starts both Vite and Express. Existing browser-stored records from earlier development are ignored. A failed backend request shows an error with a retry option, and unfinished workflows show their integration status.
 
+The setup script installs locked dependencies, creates a root `.env` only when absent, and runs read-only database checks. Configure your dedicated MySQL account and trusted RSA key or TLS CA for the intended instance. [Multi-device development setup](docs/multi-device-development-setup.md)
+
 ## Stage 4 database verification and account setup on Windows
 
 The backend verifies the existing `javapro_inventory` database using the application account. Stages 4.2 and 4.3 open the account, catalogue, and lookup routes. Stage 4.3.1 adds verified, authenticated reads for recorded balances, movement history, dashboard activity and stock reconciliation. Transaction, remnant, import, customer, notification and other later-stage writes remain unavailable.
 
-Use Node.js 24 or later and standalone MySQL Community Server. This setup was tested with MySQL 26.10 and mysql2 3.26.5. MySQL Configurator can install MySQL as a Windows service. Check it with `Get-Service '*mysql*'`. In Workbench, create a **Standard TCP/IP** connection to `127.0.0.1:3306`. The Windows service runs independently of Workbench. [MySQL installation](https://dev.mysql.com/doc/refman/26.10/en/windows-installation.html) · [Workbench TCP/IP setup](https://dev.mysql.com/doc/workbench/en/wb-mysql-connections-methods-standard.html)
+MySQL Configurator can install MySQL Community Server as a Windows service. Check it with `Get-Service '*mysql*'`. For local MySQL, configure a **Standard TCP/IP** Workbench connection to the intended local endpoint, typically `127.0.0.1:3306`. [MySQL installation](https://dev.mysql.com/doc/refman/26.10/en/windows-installation.html) · [Workbench TCP/IP setup](https://dev.mysql.com/doc/workbench/en/wb-mysql-connections-methods-standard.html)
 
 Copy `.env.example` to `.env` only if `.env` is absent. Use `DB_NAME=javapro_inventory`, `DB_USER=javapro`, and the existing private account password. Use a quoted dotenv value if it contains a literal `#`. The backend loads the root file regardless of its working directory. Process environment variables take precedence. Key and CA paths are relative to the repository root unless absolute.
 
@@ -25,20 +28,7 @@ Schema verification uses the `SELECT` grant for the existing `javapro_inventory`
 
 ### Trusted RSA public key
 
-For the local MySQL connection, set `DB_SERVER_PUBLIC_KEY=mysql-public-key.pem`. In the administrative Workbench connection, find the server's configured public key:
-
-```sql
-SELECT @@datadir, @@caching_sha2_password_public_key_path;
-SHOW STATUS LIKE 'Caching_sha2_password_rsa_public_key';
-```
-
-Use the trusted RSA public key returned by that connection, or copy the configured public key file. If Windows restricts access to the Data directory, use an elevated PowerShell window **once** to copy the public key. For the current installation:
-
-```powershell
-Copy-Item -LiteralPath 'C:\Users\Windows\Desktop\mysql_workbench\Data\public_key.pem' -Destination 'C:\Users\Windows\Desktop\Javapro_website\mysql-public-key.pem'
-```
-
-Return to a normal PowerShell window for Node and VS Code. Use only the public PEM file, and leave the data directory permissions and the server private key in place. `.env` and the workspace key copy are excluded from Git. For a remote database, configure `DB_TLS_CA` and use the server hostname on its certificate. [MySQL RSA authentication](https://dev.mysql.com/doc/refman/26.10/en/caching-sha2-pluggable-authentication.html)
+Use `DB_SERVER_PUBLIC_KEY_FILE` for a trusted local MySQL RSA key. The older `DB_SERVER_PUBLIC_KEY` setting still accepts a path. For a remote database or production, configure `DB_TLS_CA` and use the server hostname on its certificate. The setup guide covers exporting, importing, and verifying the trusted public key. [Trusted MySQL key or CA](docs/multi-device-development-setup.md#trust-the-intended-mysql-server)
 
 ### Verify the existing schema
 
@@ -91,17 +81,16 @@ For an existing administrator whose stored hash has an incompatible format, use 
 ### Launch the integrated interface
 
 ```powershell
-Set-Location 'C:\Users\Windows\Desktop\Javapro_website'
-npm.cmd run dev:full
+npm.cmd run dev
 ```
 
 The default development command and `dev:full` both start the live workspace. Vite proxies `/api` to Express on port 3001, and Ctrl+C stops both processes. Use `npm.cmd run dev:frontend` only when Express is already running. Use `npm.cmd run build` for the production frontend.
 
 Database or schema problems return HTTP 503. The backend terminal provides more specific diagnostics.
 
-### Product Master, categories, and storage locations
+### Product Master, inventory, categories, and storage locations
 
-Signed-in users can open Product Master and Product Search. Administrators can create products, edit specifications, and activate or deactivate catalogue entries. Categories and storage locations use soft status changes that retain existing product relationships. A default storage location is optional. Product Master accepts metadata fields. Stock quantity changes belong to the stock posting workflows.
+Signed-in users can open Product Master, Inventory, and Product Search. Administrators review confirmations before creating products, editing specifications, or changing active status. When creating a product, enter a whole-number Quantity and select a default storage location to record an automatic Stock In. Quantity defaults to zero. Editing a product cannot change its stock balance. Categories and storage locations use status changes that retain existing product relationships.
 
 `npm.cmd run db:catalogue:verify` compares the authenticated catalogue API and browser with the live imported rows. Use the masked password procedure in the [Stage 4.3 catalogue report](docs/stage-4-3-catalog-report.txt).
 
@@ -118,7 +107,7 @@ Signed-in users can open Product Master and Product Search. Administrators can c
 
 ## Current workflow availability
 
-Dashboard counts and charts use verified API data. Inventory shows recorded balance rows only. The Reports page shows stock reconciliation and can export it as CSV when there are results. Reorder metrics, intake and issue posting, reversals, transfers, adjustments, disposal, returns, remnants, notifications, customers, Excel imports, and workbook report export remain pending. See the [Stage 4.3.1 transition report](docs/stage-4-3-1-live-data-transition-report.txt).
+Dashboard counts and charts use verified API data. Main Inventory shows registered products, their recorded balances, and uninitialized stock status. Stock In History and Movements use the same receipt entries. Reports can export stock reconciliation as CSV when there are results. Manual stock posting, reversals, transfers, adjustments, returns, remnants, notifications, customers, Excel imports, and workbook report export remain gated. See the [product quantity and Stock In report](docs/product-quantity-stock-in-report.md).
 
 ## Verification and deployment
 

@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, useData } from './api.js';
-import { Badge, Confirm, Data, Notice, Page, Pager, ProductLink, Table } from './ui.jsx';
+import { Badge, Data, Notice, Page, Pager, ProductLink, Table, number, recordChange, useConfirmation } from './ui.jsx';
 import { MaterialPreview } from './MaterialPreview.jsx';
+import { ProductTransactions } from './ProductTransactions.jsx';
+
+import { dimensionKeys, dimensionLabel, geometryError, productFields, productForms, productLimits, productUnits, sameDecimal } from '../../shared/product-validation.js';
 
 const sizes = [['length_mm','Length'],['width_mm','Width'],['height_mm','Height'],['diameter_mm','Diameter'],['thickness_mm','Thickness']];
-const labelFor = value => value ? value.split(/[_ ]+/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : '—';
+export const labelFor = value => value ? value.split(/[_ ]+/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : '—';
 
 export function Catalogue({ admin, search }) {
   const location = useLocation();
@@ -51,10 +54,12 @@ export function Catalogue({ admin, search }) {
       </div>
       <Notice error={lookups.error} />
       <Data state={state}>{data => <>
-        <Table columns={['SKU','Product','Category', ...(consolidated ? ['Default storage location','Material form','Unit'] : ['Machinery']), 'Status']} label="Products"
+        <Table columns={['SKU','Product','Category', ...(consolidated ? ['Default storage location','Material form','Unit'] : ['Machinery']),
+          ...(search ? ['Available Quantity'] : []), 'Status']} label="Products"
           rows={data.products.map(row => ({ key: row.id, cells: [
             <ProductLink id={row.id} back={location.pathname + location.search}>{row.sku}</ProductLink>,
             row.name, row.category, ...(consolidated ? [row.default_location, labelFor(row.material_form), labelFor(row.stock_unit)] : [row.machinery || null]),
+            ...(search ? [row.available_quantity == null ? 'Not Initialized' : number(BigInt(row.available_quantity))] : []),
             <Badge>{row.active ? 'Active' : consolidated ? 'Inactive' : 'Archived'}</Badge>,
           ] }))} />
         {(data.total > 25 || page > 1) && <Pager page={page} hasNext={data.total > page * 25} onChange={value => filter('page', value)} />}
@@ -66,25 +71,25 @@ export function Catalogue({ admin, search }) {
 export function Product({ admin }) {
   const { id } = useParams();
   const location = useLocation();
-  const back = location.state?.back || '/products';
+  const base = location.pathname.startsWith('/inventory/') ? '/inventory/products' : '/products';
+  const back = location.state?.back || (base === '/products' ? base : '/inventory');
   const state = useData('/products/' + id);
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  async function changeStatus(active) {
-    setBusy(true);
-    setError('');
-    try {
+  const confirmation = useConfirmation();
+  const [message, setMessage] = useState('');
+  function changeStatus(item) {
+    const active = !item.active;
+    setMessage('');
+    confirmation.review({ ...recordChange('Product', Boolean(item.active), active), children: <p>{item.sku} · {item.name}</p> }, async () => {
       await api('/products/' + id + '/status', { method: 'PATCH', body: { active } });
-      setConfirm(false);
+      setMessage(active ? 'Product restored.' : 'Product archived.');
       state.retry();
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+    });
   }
   return <><Link className="back" to={back}>← Back to products</Link>
+    <Notice message={message || location.state?.message} />
     <Data state={state}>{item => <Page title={item.name} detail={item.sku}
-      action={admin && <div className="actions"><Link className="button primary" to={'/products/' + id + '/edit'} state={{ back }}>Edit product</Link>
-        {item.stock_unit && <button type="button" onClick={() => { setError(''); setConfirm(true); }}>{item.active ? 'Deactivate' : 'Activate'}</button>}
+      action={admin && <div className="actions"><Link className="button primary" to={base + '/' + id + '/edit'} state={{ back }}>Edit product</Link>
+        {item.stock_unit && <button type="button" onClick={() => changeStatus(item)}>{item.active ? 'Deactivate' : 'Activate'}</button>}
       </div>}>
       <div className="split">
         <section className="panel"><h2>Overview</h2><dl className="specs">
@@ -100,85 +105,202 @@ export function Product({ admin }) {
         </dl>{item.material_form && <MaterialPreview length={item.length_mm} width={item.width_mm} planar={['sheet','plate'].includes(item.material_form)} />}</section>
       </div>
       <section className="panel spaced"><h2>Stock by location</h2>
-        <Table label="Product stock by location" columns={['Location',labelFor(item.stock_unit || 'pieces')]} rows={item.stock.map(row => ({ key: row.id ?? row.location, cells: [row.location, row.quantity] }))} />
+        <p>Available Quantity <strong>{number(item.stock.reduce((total, row) => total + BigInt(row.quantity), 0n))}</strong></p>
+        <Table label="Product stock by location" columns={['Location',labelFor(item.stock_unit || 'pieces')]} rows={item.stock.map(row => ({
+          key: row.id, cells: [row.location + (row.active === 0 ? ' (inactive)' : ''), row.has_movement === 0 ? 'Not Initialized' : row.quantity],
+        }))} />
       </section>
-      {confirm && <Confirm title={(item.active ? 'Deactivate ' : 'Activate ') + item.name + '?'} busy={busy} error={error}
-        onClose={() => setConfirm(false)} onConfirm={() => changeStatus(!item.active)}><p>Only the catalogue status will change.</p></Confirm>}
-    </Page>}</Data>
+    </Page>}</Data>{confirmation.dialog}
   </>;
 }
 
 export function ProductEditor() {
   const { id } = useParams();
-  const back = useLocation().state?.back || '/products';
+  const location = useLocation();
+  const base = location.pathname.startsWith('/inventory/') ? '/inventory/products' : '/products';
+  const back = location.state?.back || (base === '/products' ? base : '/inventory');
   const lookups = useData('/lookups');
   return <Page title={id ? 'Edit product' : 'Add product'}>
     <Data state={lookups}>{options => id
-      ? <LoadEditor id={id} options={options} back={back} />
-      : <Editor options={options} back={back} />}</Data>
+      ? <LoadEditor id={id} options={options} back={back} base={base} />
+      : <Editor options={options} back={back} base={base} />}</Data>
   </Page>;
 }
 
-function LoadEditor({ id, options, back }) {
+function LoadEditor({ id, options, back, base }) {
   const item = useData('/products/' + id);
-  return <Data state={item}>{data => <Editor key={id} item={data} options={options} back={back} />}</Data>;
+  const stock = useData('/inventory?productId=' + id);
+  const [editor, setEditor] = useState(null);
+  const quantityForm = useId();
+  const row = stock.data?.products[0];
+  return <Data state={item}>{data => <>
+    <form id={quantityForm} onSubmit={event => event.preventDefault()} />
+    <Editor key={id} item={data} options={options} back={back} base={base}
+      quantityControl={<EditQuantity key={row?.available_quantity ?? 'unavailable'} row={row} form={quantityForm}
+        hasLocation={options.locations.some(location => location.active)}
+        open={requestedTotal => setEditor({ kind: 'adjustment', row, requestedTotal })} />} />
+    <ProductTransactions key={'stock-' + id} product={data} locations={options.locations} stock={stock} editor={editor} setEditor={setEditor} />
+  </>}</Data>;
 }
 
-function Editor({ item, options, back }) {
-  const { categories, locations, catalogue } = options;
+function EditQuantity({ row, form, hasLocation, open }) {
+  const [draft, setDraft] = useState(null);
+  const input = useRef(null);
+  const available = row?.available_quantity;
+  const enabled = available != null && row.active && hasLocation;
+  const value = draft ?? String(available ?? '');
+  function review() {
+    const field = input.current;
+    if (!field.reportValidity()) return;
+    if (!/^\d{1,20}$/.test(value) || BigInt(value) > 18446744073709551615n) {
+      field.setCustomValidity('Enter a non-negative whole number within the stock quantity range.');
+      field.reportValidity();
+      return;
+    }
+    if (BigInt(value) !== BigInt(available)) open(BigInt(value).toString());
+  }
+  return <div>
+    <label>Quantity<input ref={input} form={form} type="number" value={value} min="0" step="1" required={enabled}
+      readOnly={!enabled} placeholder={row?.stock_status === 'not_initialized' ? 'Not Initialized' : undefined}
+      onChange={event => { event.target.setCustomValidity(''); setDraft(event.target.value); }} /></label>
+    {row?.stock_status === 'not_initialized' && <small>Initialize stock through Stock In or Opening Stock.</small>}
+    {enabled && draft != null && <button className="spaced" form={form} type="button" disabled={value === String(available)}
+      onClick={review}>Review Quantity Change</button>}
+  </div>;
+}
+
+function Editor({ item, options, back, base, quantityControl }) {
+  const { categories, locations } = options;
   const availableCategories = categories.filter(row => row.active == null || row.active || row.id === item?.category_id);
   const availableLocations = locations.filter(row => row.active == null || row.active || row.id === item?.default_location_id);
   const [form, setForm] = useState(item?.material_form ?? '');
   const [tracking, setTracking] = useState(Boolean(item?.remnant_tracking_enabled));
-  const config = catalogue?.forms.find(option => option.id === (form || 'other'));
-  const dimensionFields = config ? config.fields.map(key => [key, catalogue.labels[key]]) : sizes;
+  const [dimensions, setDimensions] = useState(() => Object.fromEntries(dimensionKeys.map(key => [key, item?.[key] ?? ''])));
+  const [error, setError] = useState(null);
+  const config = productForms.find(option => option.id === form);
+  const dimensionFields = dimensionKeys.filter(key => config?.fields.includes(key) ||
+    (item?.[key] != null && form !== (item.material_form ?? '')));
+  const editor = useRef(null);
+  const errorId = useId();
   const navigate = useNavigate();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function save(event) {
+  const confirmation = useConfirmation();
+  const receiptRequest = useRef(null);
+  const locationRequired = !item || item.default_location_id != null;
+  const formRequired = !item || Boolean(item.material_form);
+  const controls = (name, label, required = false) => ({
+    name, 'aria-label': label, required, 'aria-invalid': error?.[0] === name || undefined,
+    'aria-describedby': error?.[0] === name ? errorId : undefined,
+  });
+  const caption = (label, required) => <>{label}{required && <span className="required-mark" aria-hidden="true"> *</span>}</>;
+  function invalid(name, message) {
+    setError([name, message]);
+    requestAnimationFrame(() => editor.current?.elements.namedItem(name)?.focus());
+  }
+  function review(event) {
     event.preventDefault();
-    const body = Object.fromEntries(new FormData(event.currentTarget));
-    body.active = body.active === 'true';
-    if (catalogue) body.remnantTracking = tracking;
-    setBusy(true); setError('');
-    try {
+    setError(null);
+    const raw = Object.fromEntries(new FormData(event.currentTarget));
+    const body = Object.fromEntries(Object.entries(raw).map(([key, value]) => [
+      key, value === item?.[key === 'materialGrade' ? 'material_grade' : key] ? value : value.trim(),
+    ]));
+    if (item) body.active = body.active === 'true';
+    body.remnantTracking = tracking;
+    for (const key of Object.keys(productFields)) {
+      const limit = productLimits[key];
+      const value = body[key];
+      const stored = item?.[key === 'materialGrade' ? 'material_grade' : key];
+      if ((key === 'sku' || key === 'name') && !value) return invalid(key, 'Enter ' + productFields[key].toLowerCase() + '.');
+      if (value.length > limit && value !== stored) return invalid(key, 'Use at most ' + limit + ' characters.');
+    }
+    if (!availableCategories.some(row => String(row.id) === body.categoryId)) return invalid('categoryId', 'Select a category.');
+    const location = availableLocations.find(row => String(row.id) === body.locationId);
+    if ((locationRequired || body.locationId) && !location) return invalid('locationId', 'Select a storage location.');
+    if (!config && !(item && form === (item.material_form ?? ''))) return invalid('materialForm', 'Select a material form.');
+    if (!productUnits.includes(body.stockUnit) && !(item && body.stockUnit === item.stock_unit)) return invalid('stockUnit', 'Select a unit.');
+    const quantity = item || !body.quantity ? 0 : Number(body.quantity);
+    if (!item && body.quantity && (!/^\d+$/.test(body.quantity) || quantity > 2147483647)) {
+      return invalid('quantity', 'Enter a whole number from 0 to 2,147,483,647.');
+    }
+    const geometry = geometryError(form, tracking, body.materialGrade,
+      Object.fromEntries(dimensionKeys.map(key => [key, body[key] ?? item?.[key]])), item);
+    if (geometry) return invalid(...geometry);
+    if (!(item && sameDecimal(body.unitCost, item.unit_cost)) && !/^\d{1,12}(?:\.\d{1,2})?$/.test(body.unitCost)) {
+      return invalid('unitCost', 'Enter a non-negative unit cost with up to two decimal places.');
+    }
+    if (body.reorderLevel && (!/^\d+$/.test(body.reorderLevel) || Number(body.reorderLevel) > 4294967295)) {
+      return invalid('reorderLevel', 'Enter a whole number from 0 to 4,294,967,295.');
+    }
+    if (quantity > 0) {
+      const signature = JSON.stringify(body);
+      if (receiptRequest.current?.signature !== signature) receiptRequest.current = { signature, id: crypto.randomUUID() };
+      body.requestId = receiptRequest.current.id;
+    }
+    confirmation.review({
+      ...(item ? recordChange('Product', Boolean(item.active), body.active) : {
+        title: 'Add Product', confirmLabel: 'Add Product', message: 'Are you sure you want to add this product to the Product Master?',
+      }),
+      onFieldError: invalid,
+      children: <><p>{body.sku} · {body.name}</p>
+        {quantity > 0 && <p>Stock In · {number(quantity)} {body.stockUnit} · {location.name}</p>}
+      </>,
+    }, async () => {
       const result = await api('/products' + (item ? '/' + item.id : ''), { method: item ? 'PUT' : 'POST', body });
-      navigate('/products/' + (item?.id || result.id), { state: { back } });
-    } catch (failure) { setError(failure.message); }
-    finally { setBusy(false); }
+      const message = item ? 'Product changes saved.' : result.movement ? 'Product added. Stock In ' + result.movement.reference + ' recorded.' : 'Product added.';
+      navigate(base + '/' + (item?.id || result.id), { state: { back, message } });
+    });
   }
   if (!availableCategories.length) return <div className="panel">Create or activate a <Link to="/categories">category</Link> before adding products.</div>;
-  return <form className="panel stack" onSubmit={save}>
+  const fieldError = name => error?.[0] === name && <small id={errorId} className="field-error" role="alert">{error[1]}</small>;
+  const maxLength = (key, value = '') => Math.max(productLimits[key], value?.length ?? 0);
+  const textField = (key, placeholder, value, required = false) => <label>
+    {caption(productFields[key], required)}
+    <input {...controls(key, productFields[key], required)} maxLength={maxLength(key, value)} placeholder={placeholder} defaultValue={value ?? ''} />
+    {fieldError(key)}
+  </label>;
+  return <form ref={editor} className="panel stack" noValidate onSubmit={review}
+    onChange={event => { if (event.target.name === error?.[0] || event.target.name === 'materialForm') setError(null); }}>
     <div className="form-grid">
-      <label>SKU<input required maxLength="80" name="sku" defaultValue={item?.sku} /></label>
-      <label>Product name<input required maxLength="200" name="name" defaultValue={item?.name} /></label>
-      <label>Category<select aria-label="Category" name="categoryId" required defaultValue={item?.category_id || ''}><option value="">Select category</option>
-        {availableCategories.map(row => <option key={row.id} value={row.id}>{row.name}{row.active === 0 ? ' (inactive)' : ''}</option>)}</select></label>
-      {catalogue && <>
-        <label>Default storage location<select aria-label="Default storage location" name="locationId" defaultValue={item?.default_location_id ?? ''}>
-          <option value="">Select location</option>{availableLocations.map(row => <option key={row.id} value={row.id}>{row.name}{row.active === 0 ? ' (inactive)' : ''}</option>)}
-        </select></label>
-        <label>Material form<select aria-label="Material form" name="materialForm" value={form} onChange={event => {
-          setForm(event.target.value);
-          if (!event.target.value || event.target.value === 'other') setTracking(false);
-        }}><option value="">Select form</option>{catalogue.forms.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-        <label>Material grade<input name="materialGrade" maxLength="120" required={tracking} defaultValue={item?.material_grade ?? ''} /></label>
-        <label>Unit<select aria-label="Unit" name="stockUnit" required defaultValue={item?.stock_unit ?? ''}>
-          <option value="">Select unit</option>{catalogue.units.map(unit => <option key={unit} value={unit}>{labelFor(unit)}</option>)}
-        </select></label>
-        <label className="catalogue-checkbox full"><input type="checkbox" checked={tracking}
-          disabled={!form || form === 'other'} onChange={event => setTracking(event.target.checked)} />Remnant tracking supported</label>
-      </>}
-      <label>Machinery<input maxLength="250" name="machinery" defaultValue={item?.machinery} /></label>
-      {dimensionFields.map(([key, title]) => <label key={key}>{title} (mm)<input type="number" step="0.001" min={catalogue ? '0.001' : '0'}
-        required={tracking} name={key} defaultValue={item?.[key] ?? ''} /></label>)}
-      <label>Unit cost<input name="unitCost" type="number" step="0.0001" min="0" defaultValue={item?.unit_cost ?? ''} /></label>
-      <label>Reorder level<input name="reorderLevel" type="number" min="0" step="1" defaultValue={item?.reorder_level ?? ''} /></label>
-      {item && <label>Status<select name="active" defaultValue={String(Boolean(item.active))}><option value="true">Active</option><option value="false">Archived</option></select></label>}
-      <label className="full">Description<textarea name="description" maxLength="500" defaultValue={item?.description} /></label>
+      {textField('sku', 'Enter SKU', item?.sku, true)}
+      {textField('name', 'Enter product name', item?.name, true)}
+      <label>{caption('Category', true)}<select {...controls('categoryId', 'Category', true)} defaultValue={item?.category_id || ''}><option value="">Select category</option>
+        {availableCategories.map(row => <option key={row.id} value={row.id}>{row.name}{row.active === 0 ? ' (inactive)' : ''}</option>)}</select>{fieldError('categoryId')}</label>
+      <label>{caption('Default storage location', locationRequired)}<select {...controls('locationId', 'Default storage location', locationRequired)} defaultValue={item?.default_location_id ?? ''}>
+        <option value="">Select location</option>{availableLocations.map(row => <option key={row.id} value={row.id}>{row.name}{row.active === 0 ? ' (inactive)' : ''}</option>)}
+      </select>{fieldError('locationId')}</label>
+      <label>{caption('Material form', formRequired)}<select {...controls('materialForm', 'Material form', formRequired)} value={form} onChange={event => {
+        setForm(event.target.value);
+        if (!event.target.value || event.target.value === 'other') setTracking(false);
+      }}><option value="">Select material form</option>{productForms.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}
+        {item?.material_form && !productForms.some(row => row.id === item.material_form) && <option value={item.material_form}>{labelFor(item.material_form)}</option>}
+      </select>{fieldError('materialForm')}</label>
+      {textField('materialGrade', 'e.g. SS304, SS316, A36', item?.material_grade, tracking)}
+      <label>{caption('Unit', true)}<select {...controls('stockUnit', 'Unit', true)} defaultValue={item?.stock_unit ?? ''}>
+        <option value="">Select unit</option>{productUnits.map(unit => <option key={unit} value={unit}>{labelFor(unit)}</option>)}
+        {item?.stock_unit && !productUnits.includes(item.stock_unit) && <option value={item.stock_unit}>{labelFor(item.stock_unit)}</option>}
+      </select>{fieldError('stockUnit')}</label>
+      {item ? quantityControl : <label>Quantity<input {...controls('quantity', 'Quantity')} inputMode="numeric" maxLength={10} placeholder="Enter quantity" />{fieldError('quantity')}</label>}
+      <label className="catalogue-checkbox full"><input type="checkbox" checked={tracking}
+        disabled={!form || form === 'other'} onChange={event => setTracking(event.target.checked)} />Remnant tracking supported</label>
+      {textField('machinery', 'Enter machinery name or model', item?.machinery)}
+      {dimensionFields.map(key => {
+        const title = dimensionLabel(form, key);
+        const required = tracking && config?.fields.includes(key);
+        const label = title + ' (mm)';
+        return <label key={key}>{caption(label, required)}
+          <input {...controls(key, label, required)} inputMode="decimal" maxLength={15} placeholder={'Enter ' + title.toLowerCase()}
+            value={dimensions[key]} onChange={event => setDimensions(previous => ({ ...previous, [key]: event.target.value }))} />{fieldError(key)}
+        </label>;
+      })}
+      <label>{caption('Unit cost', !item || item.unit_cost != null)}<input {...controls('unitCost', 'Unit cost', !item || item.unit_cost != null)}
+        inputMode="decimal" maxLength={17} placeholder="Enter unit cost" defaultValue={item?.unit_cost ?? ''} />{fieldError('unitCost')}</label>
+      <label>Reorder level<input {...controls('reorderLevel', 'Reorder level')} inputMode="numeric" maxLength={10}
+        placeholder="Enter reorder level" defaultValue={item?.reorder_level ?? ''} />{fieldError('reorderLevel')}</label>
+      {item && <label>Status<select {...controls('active', 'Status')} defaultValue={String(Boolean(item.active))}><option value="true">Active</option><option value="false">Archived</option></select>{fieldError('active')}</label>}
+      <label className="full">Description<textarea {...controls('description', 'Description')} placeholder="Enter product description"
+        maxLength={maxLength('description', item?.description)} defaultValue={item?.description} />{fieldError('description')}</label>
     </div>
-    <Notice error={error} />
-    <div className="actions"><Link className="button" to={item ? '/products/' + item.id : back} state={{ back }}>Cancel</Link>
-      <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save product'}</button></div>
+    <div className="actions"><Link className="button" to={item ? base + '/' + item.id : back} state={{ back }}>Cancel</Link>
+      <button className="primary" disabled={confirmation.busy}>{item ? 'Save Product Changes' : 'Save product'}</button></div>
+    {confirmation.dialog}
   </form>;
 }

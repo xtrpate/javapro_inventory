@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { field, HttpError, integer } from './validation.js';
+import { productBalances, productStockStatus } from './stock-classification.js';
 
 const pageSize = 25;
 const stockStatuses = ['in_stock', 'low_stock', 'out_of_stock', 'not_initialized'];
@@ -13,6 +14,7 @@ export async function readUnifiedInventory(query, reader = db) {
   const search = field(query.q, 'Search', 200, { optional: true });
   const page = integer(query.page ?? 1, 'Page', { max: 100000 });
   const category = query.category ? integer(query.category, 'Category', { max: 4294967295 }) : null;
+  const product = query.productId ? integer(query.productId, 'Product', { max: 4294967295 }) : null;
   const location = query.location ? integer(query.location, 'Storage location', { max: 4294967295 }) : null;
   const stockStatus = query.stockStatus || '';
   const productStatus = query.status || '';
@@ -22,14 +24,11 @@ export async function readUnifiedInventory(query, reader = db) {
   const sort = typeof query.sort === 'string' && Object.hasOwn(sorts, query.sort) ? sorts[query.sort] : sorts.sku;
 
   const [rows] = await reader.execute(`WITH balances AS (
-    SELECT product_id,SUM(quantity) AS available_quantity FROM stock_balances GROUP BY product_id
+    ${productBalances}
   ), inventory AS (
     SELECT p.id,p.sku,p.name,p.category_id,c.name AS category,p.default_location_id,
-      l.name AS default_location,p.material_form,p.stock_unit,p.reorder_level,p.active,b.available_quantity,
-      CASE WHEN b.product_id IS NULL THEN 'not_initialized'
-        WHEN b.available_quantity=0 THEN 'out_of_stock'
-        WHEN b.available_quantity<=p.reorder_level THEN 'low_stock'
-        ELSE 'in_stock' END AS stock_status
+      l.name AS default_location,p.material_form,p.stock_unit,p.reorder_level,p.active,b.quantity AS available_quantity,
+      ${productStockStatus} AS stock_status
     FROM products p LEFT JOIN categories c ON c.id=p.category_id
     LEFT JOIN locations l ON l.id=p.default_location_id LEFT JOIN balances b ON b.product_id=p.id
   ), summary AS (
@@ -41,20 +40,21 @@ export async function readUnifiedInventory(query, reader = db) {
   ), matches AS (
     SELECT i.* FROM inventory i WHERE
       (?='' OR LOCATE(?,i.sku)>0 OR LOCATE(?,i.name)>0)
-      AND (? IS NULL OR i.category_id=?) AND (? IS NULL OR i.active=?)
+      AND (? IS NULL OR i.category_id=?) AND (? IS NULL OR i.active=?) AND (? IS NULL OR i.id=?)
       AND (?='' OR i.stock_status=?)
       AND (? IS NULL OR EXISTS (
-        SELECT 1 FROM stock_balances b WHERE b.product_id=i.id AND b.location_id=?
+        SELECT 1 FROM stock_balances b WHERE b.product_id=i.id AND b.location_id=? AND b.has_movement=TRUE
       ) OR (i.available_quantity IS NULL AND i.default_location_id=?))
   ), paged AS (
     SELECT * FROM matches ORDER BY ${sort} LIMIT ${pageSize} OFFSET ?
   )
   SELECT summary.*, (SELECT COUNT(*) FROM matches) AS total, paged.*,
-    (SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.id,'name',l.name,'quantity',b.quantity))
-      FROM stock_balances b JOIN locations l ON l.id=b.location_id WHERE b.product_id=paged.id) AS stock_locations
+    (SELECT JSON_ARRAYAGG(JSON_OBJECT('id',l.id,'name',l.name,'quantity',b.quantity,'version',CAST(b.version AS CHAR)))
+      FROM stock_balances b JOIN locations l ON l.id=b.location_id
+      WHERE b.product_id=paged.id AND ((l.active=TRUE AND b.has_movement=TRUE) OR ? IS NOT NULL)) AS stock_locations
   FROM summary LEFT JOIN paged ON TRUE ORDER BY ${sort}`,
-  [search, search, search, category, category, active, active, stockStatus, stockStatus,
-    location, location, location, (page - 1) * pageSize]);
+  [search, search, search, category, category, active, active, product, product, stockStatus, stockStatus,
+    location, location, location, (page - 1) * pageSize, product]);
 
   const summary = Object.fromEntries(['registered', ...stockStatuses].map(key => [key, Number(rows[0][key])]));
   const products = rows.filter(row => row.id != null).map(({ registered, in_stock, low_stock, out_of_stock, not_initialized,

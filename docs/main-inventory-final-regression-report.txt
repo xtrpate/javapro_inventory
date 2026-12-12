@@ -1,0 +1,104 @@
+JAVAPRO — Main Inventory final regression verification
+
+Outcome
+
+The targeted checks passed. The inspection found no application defect that
+required a fix. No application or test source was changed in this pass.
+
+Main Inventory and Dashboard
+
+- Main Inventory rendered exactly four cards with the shared Dashboard
+  styling and the titles Total Products, In Stock, Low Stock, and Out of Stock.
+  The cards appeared in one row at desktop width. Not Initialized remained
+  available in the Stock Status filter, table, and Dashboard pie chart.
+- Search, Category, Storage Location, and Stock Status sent the expected
+  filters. Pagination worked with the filters applied. Product Status and
+  Sort by were absent from the filter panel. The Product Status column and
+  the backend's default SKU ordering were preserved.
+- SKUs rendered as plain text. Row clicks and keyboard activation of the
+  Product Name link opened the requested Product Details. Edit was the
+  sole action in the Actions column, used button styling, and opened Edit
+  Product independently. Pieces stayed on one line. Column alignment and
+  scrolling were verified at 1440, 1100, and 390 CSS pixels, including
+  expanded and collapsed navigation where applicable.
+- Add Product appeared in the Dashboard heading and used the same route as
+  Main Inventory. The eight Dashboard cards and chart code were preserved.
+  The live MySQL Dashboard reader and the inventory reader agreed on all
+  four stock classifications.
+
+Edit Product and Stage 4.4
+
+- Quantity appeared after Unit and showed the stock total supplied by the
+  inventory API. The live calculation was independently checked across the
+  full catalogue by summing the reported balances at active locations.
+- The browser exercised the shared adjustment dialog, explicit location,
+  reason, before-and-after review, cancellation without a write, successful
+  posting, and preservation of unsaved product information. The catalogue
+  update rejected a stock quantity field.
+- Isolated MySQL verified unchanged-quantity rejection, rejection of a
+  reduction beyond the selected balance, rollback, and movement and audit
+  recording. A targeted test changed the selected location quantity and
+  restored it. The old review was rejected because its balance version
+  was stale, and the rejected request added no ledger or audit records.
+  Duplicate requests replayed the original result. The targeted test also
+  rejected a missing location, missing reason, and an uninitialized product.
+- The isolated suite exercised Stock In, Stock Out, transfers, tracked
+  material issue units, atomic transactions, forced rollback, and movement
+  history. An additional browser check verified that posting Stock Out
+  refreshed its history and that the entry appeared in global history.
+- Material Returns and Remnant Inventory actions remained disabled.
+  The isolated stock-posting route also rejected reversal, return, and
+  remnant return transaction types.
+
+Commands and results
+
+Check                                  Stage 4.4 baseline   Latest result
+npm.cmd test                           31 passed           31 passed, 2 opt-in cases skipped
+Frontend units in npm.cmd run test:e2e  20 passed           20 passed
+npm.cmd run test:e2e -- --workers=2     14 passed           17 passed, 13 skipped
+Isolated MySQL product-stock suite      Passed              Passed
+Live tables matching prior snapshots   17                  17
+Reconciled live stock-balance rows      348                 348
+
+The browser command used INVENTORY_ACCOUNT_TEST_URL=http://127.0.0.1:3001
+and intercepted inventory requests. A supplemental Playwright script passed
+at all three widths. Neither browser run signed in to the company database.
+
+The repository's node scripts/test-product-stock-mysql.mjs command ran with
+JAVAPRO_MYSQLD pointing to the installed MySQL 26.10 executable. The
+supplemental database assertions ran with the same disposable-server harness.
+Both the original and supplemented suite passed.
+
+npm.cmd run lint and npm.cmd run build passed. npm.cmd run db:check
+verified all 21 table definitions on the live MySQL server.
+git -c core.safecrlf=false diff --check also passed.
+
+Live database reconciliation
+
+The read-only checks found 366 unique products over 15 pages. MySQL reported
+236 In Stock, 78 Low Stock, 34 Out of Stock, and 18 Not Initialized. The one
+opening stock movement retained 348 lines. All 348 balance rows reconciled to
+the ledger, with zero mismatches or orphaned product/location pairs. The
+raw balance quantities summed to 12,632 across units.
+
+All 17 inspected tables matched both the earlier snapshot and this pass's
+starting snapshot. All 21 schema definitions and the application user's
+grants matched before and after. There were no production data, schema, or
+grant writes. The opening inventory import was not rerun.
+
+Modified files and before-and-after changes
+
+Created docs/main-inventory-final-regression-report.txt.
+No application or test source files changed, so there are no new source
+replacement blocks. The already implemented changes remain documented in
+docs/main-inventory-refinement-code-changes.md. Temporary supplemental
+assertions were removed after testing.
+
+Remaining limits
+
+Thirteen browser cases were skipped for viewport or disposable credential
+requirements. The earlier credential-dependent Excel/reversal suite was
+outside this targeted run, which verified that reversals remain gated.
+Live data verification used read-only MySQL service calls. Live browser
+authentication was outside this run. No SQL approval is required. No Git
+commit or push was made.

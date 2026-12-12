@@ -1,0 +1,34 @@
+.inventory-reports { display: grid; gap: 16px; min-width: 0; }
+.inventory-reports .page-heading { margin-bottom: 0; }
+.report-filters, .report-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; }
+.report-kind { grid-column: span 2; }
+.report-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.report-filter-summary { color: var(--muted); font-size: .9rem; }
+.report-table th, .report-table td { white-space: nowrap; vertical-align: top; }
+.report-long-cell { display: block; min-width: 12em; max-width: 27em; white-space: normal; overflow-wrap: anywhere; }
+.report-positive { color: #18634a; }
+.report-negative { color: #a42828; }
+.confirmation-dialog.report-preview { width: min(90vw, 1150px); }
+.printable-report { display: none; }
+@media (max-width: 540px) { .report-kind { grid-column: auto; } }
+@media print {
+  @page javapro-report { size: landscape; margin: 12mm; }
+  body:has(.printable-report), body:has(.printable-report) .workspace,
+  body:has(.printable-report) .workspace > main, .inventory-reports:has(.printable-report) {
+    display: block; padding: 0; margin: 0; width: auto; min-height: 0; background: white;
+  }
+  .workspace:has(.printable-report) > :not(main), .inventory-reports:has(.printable-report) > :not(.printable-report) {
+    display: none !important;
+  }
+  .report-preview::backdrop { display: none; }
+  .printable-report { display: block; color: black; font-size: 10pt; page: javapro-report; }
+  .printable-report .panel, .printable-report .metric { box-shadow: none; padding: .4rem; }
+  .printable-report .table-wrap { overflow: visible; }
+  .printable-report th, .printable-report td { white-space: normal; overflow-wrap: anywhere; padding: .25rem; }
+  .printable-report .report-long-cell { min-width: 0; }
+  .printable-report tr, .print-record { break-inside: avoid; }
+  .print-record { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .4rem 1rem; padding: .55rem 0; border-top: 1px solid #999; }
+  .print-record div { overflow-wrap: anywhere; }
+  .print-record dt { font-weight: 700; }
+  .print-record dd { margin: 0; }
+}

@@ -6,11 +6,19 @@ import { fileURLToPath } from 'node:url';
 import { checkConnection, databaseIssue, db, transaction, withConnection } from './db.js';
 import { consolidatedDatabase, verifyConsolidatedSchema } from './schema.js';
 import { admin, authenticate, changePassword, hashPassword, signIn, signOut } from './auth.js';
-import { field, HttpError, integer, username } from './validation.js';
+import { field, HttpError, integer, requestFields, username } from './validation.js';
 import { catalogueRouter } from './catalogue.js';
 import { inventoryReadRouter } from './inventory-read.js';
+import { inventoryWriteRouter } from './inventory-write.js';
+import { materialReturnsRouter } from './material-returns.js';
+import { remnantsRouter } from './remnants.js';
+import { remnantLifecycleRouter } from './remnant-lifecycle.js';
+import { inventoryExcelRouter } from './inventory-excel-router.js';
+import { configureStockAlerts } from './stock-alerts.js';
+import { stockAlertRouter } from './stock-alert-router.js';
 
 const app = express();
+configureStockAlerts();
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
 app.use(helmet({ strictTransportSecurity: process.env.COOKIE_SECURE === 'true' ? undefined : false,
   contentSecurityPolicy: { directives: { upgradeInsecureRequests: null } } }));
@@ -18,6 +26,13 @@ const api = express.Router();
 app.use('/api', api);
 api.use((_req, res, next) => {
   res.set('Cache-Control', 'no-store');
+  next();
+});
+api.use((req, res, next) => {
+  const site = req.get('Sec-Fetch-Site');
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && ['cross-site', 'same-site'].includes(site)) {
+    return res.status(403).json({ error: 'Submit changes from the JAVAPRO website.' });
+  }
   next();
 });
 api.use(express.json({ limit: '128kb', strict: true }));
@@ -47,8 +62,8 @@ api.get('/health/database', (_req, res) => inventoryHealth(res, true));
 api.post('/session', rateLimit({
   windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: 'draft-8', legacyHeaders: false,
   message: { error: 'Too many sign-in attempts. Try again later.' },
-}), signIn);
-api.get('/session', authenticate, (req, res) => res.json(req.user));
+}), (_req, res, next) => { res.locals.stockAlerts = true; next(); }, signIn);
+api.get('/session', authenticate, (req, res) => res.json({ ...req.user, stockAlerts: true }));
 api.delete('/session', authenticate, signOut);
 api.put('/account/password', authenticate, changePassword);
 
@@ -59,6 +74,7 @@ async function rows(res, sql, params = []) {
 
 api.get('/users', authenticate, admin, (_req, res) => rows(res, 'SELECT id,username,role,active,display_name AS name FROM users ORDER BY username'));
 api.post('/users', authenticate, admin, async (req, res) => {
+  requestFields(req.body, ['username', 'password', 'role', 'displayName']);
   if (!['admin','staff'].includes(req.body?.role)) throw new HttpError(400, 'Choose a user role.');
   const { role, displayName } = req.body;
   const name = username(req.body.username);
@@ -68,6 +84,7 @@ api.post('/users', authenticate, admin, async (req, res) => {
   res.status(201).json({ id: result.insertId });
 });
 api.patch('/users/:id', authenticate, admin, async (req, res) => {
+  requestFields(req.body, ['active']);
   const id = integer(req.params.id, 'User', { max: 4294967295 });
   if (id === req.user.id) throw new HttpError(409, 'Your own account cannot be deactivated here.');
   if (typeof req.body?.active !== 'boolean') throw new HttpError(400, 'Select an account status.');
@@ -84,7 +101,7 @@ api.patch('/users/:id', authenticate, admin, async (req, res) => {
   });
   res.sendStatus(204);
 });
-api.use(catalogueRouter(), inventoryReadRouter());
+api.use(catalogueRouter(), inventoryReadRouter(), inventoryWriteRouter(), materialReturnsRouter(), remnantsRouter(), remnantLifecycleRouter(), inventoryExcelRouter(), stockAlertRouter());
 api.use((_req, res) => res.status(503).json({ error: integrationPending }));
 const dist = fileURLToPath(new URL('../../frontend/dist/', import.meta.url));
 if (existsSync(dist)) {
@@ -93,9 +110,11 @@ if (existsSync(dist)) {
 }
 app.use((err, _req, res, _next) => {
   if (err.status >= 400 && err.status < 500) {
-    return res.status(err.status).json({ error: err.type === 'entity.parse.failed' ? 'Invalid request data.' : err.message });
+    const safeMessage = err instanceof HttpError ? err.message : err.status === 413 ? 'The request is too large.' : 'Invalid request data.';
+    return res.status(err.status).json({ error: safeMessage, ...(err instanceof HttpError && err.field && { field: err.field }) });
   }
-  if (err.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: 'That record already exists.' });
+  if (err.code === 'ER_DUP_ENTRY') return res.status(409).json(err.field === 'sku'
+    ? { error: 'That SKU already exists.', field: 'sku' } : { error: 'That record already exists.' });
   if (err.code === 'ER_NO_REFERENCED_ROW_2') return res.status(400).json({ error: 'A selected record does not exist.' });
   const issue = databaseIssue(err);
   if (issue) {

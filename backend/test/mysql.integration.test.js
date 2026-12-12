@@ -4,15 +4,15 @@ import test from 'node:test';
 import { build, parse } from 'node-xlsx';
 import { headers } from '../src/imports.js';
 
-const base = process.env.INVENTORY_TEST_URL;
-const admin = process.env.ADMIN_USERNAME || 'admin';
-const password = process.env.ADMIN_PASSWORD;
+const base = process.env.INVENTORY_LEGACY_TEST_URL;
+const admin = process.env.INVENTORY_LEGACY_TEST_USERNAME || 'admin';
+const password = process.env.INVENTORY_LEGACY_TEST_PASSWORD;
 const xlsx = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 async function request(path, { body, cookie, headers: extra, method = 'GET' } = {}) {
   const raw = Buffer.isBuffer(body);
   const response = await fetch(base + '/api' + path, {
-    method,
+    method, redirect: 'error',
     headers: { ...(cookie && { Cookie: cookie }), ...(body && { 'Content-Type': raw ? xlsx : 'application/json' }), ...extra },
     body: raw ? body : JSON.stringify(body),
   });
@@ -24,7 +24,16 @@ async function request(path, { body, cookie, headers: extra, method = 'GET' } = 
 
 test('Excel to stock ledger, role gates, reversals and concurrent issues on MySQL',
   { skip: !base, timeout: 30000 }, async () => {
-    assert.ok(password, 'Provide ADMIN_PASSWORD for the disposable MySQL application.');
+    assert.ok(password, 'Provide INVENTORY_LEGACY_TEST_PASSWORD for the disposable MySQL application.');
+    const target = new URL(base);
+    assert.ok(target.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(target.hostname) &&
+      !target.username && !target.password && target.pathname === '/' && !target.search && !target.hash,
+    'Use a loopback origin for the disposable legacy harness.');
+    const attestation = await fetch(new URL('/api/health/test-database', target), { redirect: 'error' });
+    assert.equal(attestation.status, 200, 'The legacy harness must expose its verified isolated database identity.');
+    const identity = await attestation.json();
+    assert.ok(identity.environment === 'integration' && /^javapro_inventory_test(?:_[a-z0-9_]+)?$/.test(identity.database) &&
+      /^javapro_test(?:_[a-z0-9_]+)?$/.test(identity.account), 'Refusing writes outside the dedicated MySQL test schema and account.');
     const suffix = randomUUID().slice(0, 8);
     const signIn = await request('/session', { method: 'POST', body: { username: admin, password } });
     assert.equal(signIn.status, 200, JSON.stringify(signIn.json));

@@ -1,0 +1,15 @@
+.inventory-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1280px) {
+  .inventory-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@container (min-width: 740px) {
+  .inventory-filters { grid-template-columns: minmax(0, 1.35fr) repeat(3, minmax(0, 1fr)); }
+}
+.inventory-table :is(th, td):is(:nth-child(1), :nth-child(n+6)) { white-space: nowrap; }
+.inventory-table td:nth-child(2) { min-width: 10rem; }
+.inventory-table td:nth-child(3), .inventory-table td:nth-child(4) { min-width: 8rem; }
+.inventory-table td { overflow-wrap: normal; word-break: normal; }
+.inventory-table .clickable-row { cursor: pointer; }
+.inventory-table .clickable-row:focus-within { background: #f0f4fa; }
+.inventory-product-link { color: inherit; }
+.inventory-edit { min-height: 34px; padding: .3rem .65rem; white-space: nowrap; }

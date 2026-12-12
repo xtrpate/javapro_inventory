@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 export function Page({ title, detail, action, children }) {
   return <>
@@ -20,11 +20,19 @@ export function Data({ state, children }) {
   return state.data ? children(state.data) : <p role="status" className="panel">Loading…</p>;
 }
 
-export function Table({ columns, rows, empty = 'No records found.', label }) {
-  if (!rows.length) return <p className="empty">{empty}</p>;
-  return <div className="table-wrap" tabIndex="0" role="region" aria-label={label || 'Table'}>
+export function AddProductButton({ back }) {
+  return <Link className="button primary" to="/inventory/products/new" state={{ back }}>Add Product</Link>;
+}
+
+export function Table({ columns, rows, empty = 'No records found.', label, className, showEmptyHeader = false }) {
+  if (!rows.length && !showEmptyHeader) return <p className="empty">{empty}</p>;
+  return <div className={['table-wrap', className].filter(Boolean).join(' ')} tabIndex="0" role="region" aria-label={label || 'Table'}>
     <table><thead><tr>{columns.map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
-      <tbody>{rows.map(({ key, cells }) => <tr key={key}>{cells.map((cell, index) => <td key={index}>{cell ?? '—'}</td>)}</tr>)}</tbody>
+      <tbody>{!rows.length && <tr><td colSpan={columns.length} className="empty">{empty}</td></tr>}
+        {rows.map(({ key, cells, onClick }) => <tr key={key} className={onClick ? 'clickable-row' : undefined}
+        onClick={onClick && (event => {
+          if (!event.defaultPrevented && !event.target.closest('a,button,details,input,select,textarea')) onClick();
+        })}>{cells.map((cell, index) => <td key={index}>{cell ?? '—'}</td>)}</tr>)}</tbody>
     </table>
   </div>;
 }
@@ -41,31 +49,101 @@ export function Badge({ children }) {
   return <span className={'badge ' + String(children).toLowerCase().replaceAll(' ', '-')}>{children}</span>;
 }
 
-export function Confirm({ title, children, onClose, onConfirm, busy, error, backLabel = 'Back', confirmLabel = 'Confirm', className }) {
+export function Confirm({ title, message, children, onClose, onConfirm, busy, disabled, error,
+  backLabel = 'Cancel', confirmLabel = 'Confirm', pendingLabel = 'Submitting…', variant = 'normal', className }) {
   const ref = useRef(null);
+  const cancel = useRef(null);
   const id = useId();
+  const messageId = useId();
   useEffect(() => {
     const trigger = document.activeElement;
     const dialog = ref.current;
     dialog.showModal();
+    cancel.current?.focus({ preventScroll: true });
     return () => {
       if (dialog.open) dialog.close();
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
     };
   }, []);
-  return <dialog ref={ref} className={className} aria-labelledby={id} onCancel={event => {
+  return <dialog ref={ref} className={['confirmation-dialog', className].filter(Boolean).join(' ')}
+    aria-labelledby={id} aria-describedby={message ? messageId : undefined} onCancel={event => {
     event.preventDefault();
     if (!busy) onClose();
   }}>
-    <h2 id={id}>{title}</h2>{children}<Notice error={error} />
-    <div className="actions"><button type="button" disabled={busy} onClick={onClose}>{backLabel}</button>
-      <button type="button" className="primary" disabled={busy} onClick={onConfirm}>{busy ? 'Submitting…' : confirmLabel}</button>
+    <h2 id={id}>{title}</h2>
+    {message && <p id={messageId}>{message}</p>}
+    {children}<Notice error={error} />
+    {busy && <span role="status" className="sr-only">{pendingLabel}</span>}
+    <div className="actions"><button ref={cancel} type="button" disabled={busy} onClick={onClose}>{backLabel}</button>
+      <button type="button" className={variant === 'destructive' ? 'destructive' : 'primary'} disabled={busy || disabled}
+        onClick={onConfirm}>{busy ? pendingLabel : confirmLabel}</button>
     </div>
   </dialog>;
 }
 
+export function useConfirmation() {
+  const [options, setOptions] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const action = useRef(null);
+  const inFlight = useRef(false);
+
+  function review(dialog, submit) {
+    if (action.current || inFlight.current) return;
+    action.current = submit;
+    setError('');
+    setOptions(dialog);
+  }
+
+  function close() {
+    if (inFlight.current) return;
+    action.current = null;
+    setOptions(null);
+  }
+
+  async function confirm() {
+    if (inFlight.current || !action.current) return;
+    inFlight.current = true;
+    setError('');
+    setBusy(true);
+    try {
+      await action.current();
+      action.current = null;
+      setOptions(null);
+    } catch (failure) {
+      if (failure.field && options.onFieldError) {
+        action.current = null;
+        setOptions(null);
+        options.onFieldError(failure.field, failure.message);
+      } else setError(failure.message);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return { review, busy, dialog: options && <Confirm {...options} busy={busy} error={error} onClose={close} onConfirm={confirm} /> };
+}
+
+export function reportFieldError(form, name, message) {
+  const field = form.elements.namedItem(name);
+  field.setCustomValidity(message);
+  form.addEventListener('input', () => field.setCustomValidity(''), { once: true });
+  field.reportValidity();
+}
+
+export function recordChange(label, previous, active) {
+  if (active === false && previous !== false) return { title: 'Archive ' + label, confirmLabel: 'Archive', variant: 'destructive',
+    message: 'Archive this ' + label.toLowerCase() + '? It will no longer be available for active operations.' };
+  if (active === true && previous === false) return { title: 'Restore ' + label, confirmLabel: 'Restore',
+    message: 'Restore this ' + label.toLowerCase() + ' for active operations?' };
+  return { title: 'Confirm Changes', confirmLabel: 'Save Changes',
+    message: 'Save the changes to this ' + label.toLowerCase() + '?' };
+}
+
 export function ProductLink({ id, children, back }) {
-  return <Link to={'/products/' + id} state={back ? { back } : undefined}>{children}</Link>;
+  const base = back?.split('?')[0] === '/inventory' ? '/inventory/products/' : '/products/';
+  return <Link to={base + id} state={back ? { back } : undefined}>{children}</Link>;
 }
 
 export const number = value => new Intl.NumberFormat().format(value);
@@ -74,6 +152,12 @@ export const movementNames = {
   in: 'Stock In',
   out: 'Stock Out',
   reversal: 'Reversal',
+  return: 'Material Return',
+  remnant_return: 'Partial Material Return',
+  remnant_out: 'Remnant Issue',
+  transfer: 'Storage Transfer',
+  adjustment: 'Stock Adjustment',
+  disposal: 'Material Disposal',
   'return-unused-full': 'Return — Unused Material',
 };
 
